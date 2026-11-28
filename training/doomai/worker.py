@@ -31,13 +31,15 @@ REAL_MAP_SKILLS = (1, 2, 3)
 REAL_MAP_SKILL_P = (0.1, 0.2, 0.7)
 
 
-def worker_main(remote, worker_id: int, envs_per_worker: int, difficulty, weights, seed: int, map_dir: str, reward_cfg: dict | None = None, hard_share: float = 0.0, freedoom_share: float = 0.0, entity_range: float = 1.0, mapping: bool = False, complex_share=None):
+def worker_main(remote, worker_id: int, envs_per_worker: int, difficulty, weights, seed: int, map_dir: str, reward_cfg: dict | None = None, hard_share: float = 0.0, freedoom_share: float = 0.0, entity_range: float = 1.0, mapping: bool = False, complex_share=None, practice: dict | None = None):
     from doomai.envs.shaped import ShapedDoomEnv
     from doomai.maps.generate import generate, seeds_for
     from doomai.maps.grid import write_grid_wad
 
     from concurrent.futures import ThreadPoolExecutor
 
+    practice = practice or {}
+    freedoom_ticks = int(practice.get("freedoom_ticks", FREEDOOM_TICKS))
     rng = np.random.default_rng(seed)
     build_rng = np.random.default_rng(seed + 7919)
     train_seeds = seeds_for("train", 200000)
@@ -66,7 +68,7 @@ def worker_main(remote, worker_id: int, envs_per_worker: int, difficulty, weight
             # lives long enough to learn their layouts. Evaluation always uses the official skill 3.
             skill = wrapper.SKILL = int(build_rng.choice(REAL_MAP_SKILLS, p=REAL_MAP_SKILL_P))
             try:
-                env = ShapedDoomEnv(wad, map_name, episode_ticks=FREEDOOM_TICKS, reward=reward_cfg)
+                env = ShapedDoomEnv(wad, map_name, episode_ticks=freedoom_ticks, reward=reward_cfg)
             finally:
                 wrapper.SKILL = 3
             env.meta = {"skill": float(skill)}
@@ -78,7 +80,9 @@ def worker_main(remote, worker_id: int, envs_per_worker: int, difficulty, weight
         else:
             d = float(np.clip(difficulty[tier - 1] + build_rng.normal(0, 0.1), 0.0, 1.0))
         rich = tier == 4 and complex_share is not None and build_rng.random() < complex_share[0]
-        level = generate(tier, int(build_rng.choice(train_seeds)), difficulty=round(d, 2), complex=rich)
+        mech = tier >= 2 and not rich and build_rng.random() < practice.get("mechanics_share", 0.0)
+        ammo = int(practice.get("tier4_ammo", 0)) if tier == 4 else 0
+        level = generate(tier, int(build_rng.choice(train_seeds)), difficulty=round(d, 2), complex=rich, mechanics=mech, extra_ammo=ammo)
         counter[0] += 1
         path = Path(map_dir) / f"w{worker_id}_e{i}_{counter[0]}.wad"
         write_grid_wad(level.grid, path, player_angle=level.player_angle)
@@ -86,7 +90,7 @@ def worker_main(remote, worker_id: int, envs_per_worker: int, difficulty, weight
         g = level.grid
         env.meta = {"difficulty": round(d, 2), "level_enemies": float(sum(g.count(c) for c in "zsidckl")), "level_hard": float(sum(g.count(c) for c in "ckl")),
                     "level_health": float(sum(g.count(c) for c in "hm")), "level_ammo": float(sum(g.count(c) for c in "ae")), "level_doors": float(g.count("D")),
-                    "level_steps": float(level.shortest_steps), "switch_exit": float(level.exit_kind == "switch")}
+                    "level_steps": float(level.shortest_steps), "switch_exit": float(level.exit_kind == "switch"), "mechanics": float(bool(level.mechanics))}
         return env, COMPLEX_TIER if rich else tier
 
     pending = [builder.submit(build, i) for i in range(envs_per_worker)]

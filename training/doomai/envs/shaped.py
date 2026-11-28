@@ -47,6 +47,7 @@ REWARD = {
 
 DOOR_OPEN_GAP = 56.0
 CELL = 64.0
+GATE_OPEN = -1  # same pseudo lock number as doomai.envs.subgoals: a switch-opened gate is open
 LOOKUP_CELL = 16.0
 AMMO_SLICE = slice(S.VITALS_INDEX["ammo_bullets"], S.VITALS_INDEX["ammo_cells"] + 1)
 ENEMY_TYPES = np.array([i for i, t in enumerate(S.ENTITY_TYPES) if t.startswith("enemy")])
@@ -116,7 +117,10 @@ class ShapedDoomEnv(DoomEnv):
             self._subgoals = Subgoals(subgoal_grid)
 
     def _opened_locks(self) -> set[int]:
-        return {int(lock) for lock in self._door[self._opened] if lock > 0}
+        opened = {int(lock) for lock in self._door[self._opened] if lock > 0}
+        if self._gate_sectors and any(self._opened[s] for s in self._gate_sectors):
+            opened.add(GATE_OPEN)
+        return opened
 
     def _potential(self, st, vitals) -> float:
         if self._subgoals is None:
@@ -130,6 +134,10 @@ class ShapedDoomEnv(DoomEnv):
         st = self.privileged_state()
         self._door = st["door_lock"].copy()
         self._opened = (self._door >= 0) & (st["sector_ceiling"] - st["sector_floor"] >= DOOR_OPEN_GAP)
+        self._gate_sectors = []
+        if self._subgoals is not None and self._subgoals.gates:
+            rows = self._subgoals.rows
+            self._gate_sectors = [s for s in (self._locator.locate((c + 0.5) * CELL, (rows - 1 - r + 0.5) * CELL) for r, c in self._subgoals.gates) if s >= 0]
         self._sectors_seen: set[int] = set()
         self._cells_seen: set[tuple[int, int]] = set()
         self._prev = {

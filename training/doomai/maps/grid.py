@@ -7,6 +7,11 @@ Legend (one character per 64x64 cell; row 0 is the top / north edge):
   r/b/y  red/blue/yellow key card
   z zombieman  s shotgun guy  c chaingunner  i imp  d demon  k cacodemon  l lost soul
   h stimpack  m medikit  a clip  e shell box  g shotgun  n chaingun  o green armor  v armor bonus
+Mechanics found in real maps (used by practice levels only):
+  L  lift: raised to the high floor; USE its face from below to lower it, ride it up
+  =  high floor (96 units up), reached by a lift; things and exits in a high area sit on it
+  T  teleporter pad (step on it to arrive at t)    t  teleport destination
+  S  remote switch (wall cell; USE it to open every G)    G  gate: a door only the switch opens
 """
 
 from __future__ import annotations
@@ -42,10 +47,14 @@ THINGS = {
     "r": 13, "b": 5, "y": 6,
     "z": 3004, "s": 9, "c": 65, "i": 3001, "d": 3002, "k": 3005, "l": 3006,
     "h": 2011, "m": 2012, "a": 2007, "e": 2049, "g": 2001, "n": 2002, "o": 2018, "v": 2015,
+    "t": 14,
 }
+HIGH = 96  # floor height of "=" areas and of a raised lift
+LIFT_TAG, GATE_TAG, TELEPORT_TID = 10, 20, 1
+SWITCH_TEXTURE = {"X": "SW1EXIT", "S": "SW1BRN1"}
 
-SOLID = {"#", "X"}
-KNOWN = SOLID | set(DOOR_STYLE) | set(THINGS) | {".", "E"}
+SOLID = {"#", "X", "S"}
+KNOWN = SOLID | set(DOOR_STYLE) | set(THINGS) | {".", "E", "T", "L", "=", "G"}
 
 
 @dataclass
@@ -59,9 +68,9 @@ class _Builder:
     def vertex(self, x: int, y: int) -> int:
         return self.vertices.setdefault((x, y), len(self.vertices))
 
-    def side(self, sector: int, top: str = "-", middle: str = "-") -> int:
+    def side(self, sector: int, top: str = "-", middle: str = "-", bottom: str = "-") -> int:
         self.sidedefs.append(
-            f'sidedef {{ sector = {sector}; texturetop = "{top}"; texturemiddle = "{middle}"; texturebottom = "-"; }}'
+            f'sidedef {{ sector = {sector}; texturetop = "{top}"; texturemiddle = "{middle}"; texturebottom = "{bottom}"; }}'
         )
         return len(self.sidedefs) - 1
 
@@ -90,15 +99,36 @@ def _parse(grid: str) -> list[str]:
 def _kind(ch: str) -> str:
     if ch in SOLID:
         return "solid"
-    if ch in DOOR_STYLE:
+    if ch in DOOR_STYLE or ch == "G":
         return "door"
     if ch == "E":
         return "exit"
+    if ch == "T":
+        return "tele"
+    if ch == "L":
+        return "lift"
     return "room"
 
 
-def _sectors(cells: list[str]) -> tuple[list[list[int]], list[tuple[str, str]]]:
+def _levels(cells: list[str]) -> list[list[int]]:
+    """1 for cells on the high floor: "=" cells and anything standing in a high area (things, exit
+    pads, teleporters), found by spreading from "=" through non-floor content; 0 elsewhere."""
     rows, cols = len(cells), len(cells[0])
+    level = [[1 if cells[r][c] == "=" else 0 for c in range(cols)] for r in range(rows)]
+    stack = [(r, c) for r in range(rows) for c in range(cols) if level[r][c]]
+    while stack:
+        y, x = stack.pop()
+        for dy, dx in NEIGHBOUR.values():
+            ny, nx = y + dy, x + dx
+            if 0 <= ny < rows and 0 <= nx < cols and not level[ny][nx] and _kind(cells[ny][nx]) in ("room", "exit", "tele") and cells[ny][nx] != ".":
+                level[ny][nx] = 1
+                stack.append((ny, nx))
+    return level
+
+
+def _sectors(cells: list[str], level: list[list[int]] | None = None) -> tuple[list[list[int]], list[tuple[str, str]]]:
+    rows, cols = len(cells), len(cells[0])
+    level = level or [[0] * cols for _ in range(rows)]
     owner = [[-1] * cols for _ in range(rows)]
     groups: list[tuple[str, str]] = []
     for r in range(rows):
@@ -107,7 +137,7 @@ def _sectors(cells: list[str]) -> tuple[list[list[int]], list[tuple[str, str]]]:
             if kind == "solid" or owner[r][c] >= 0:
                 continue
             sid = len(groups)
-            groups.append((kind, cells[r][c]))
+            groups.append((kind, cells[r][c]) if not level[r][c] else (kind, cells[r][c], 1))
             stack = [(r, c)]
             owner[r][c] = sid
             while stack:
@@ -117,7 +147,7 @@ def _sectors(cells: list[str]) -> tuple[list[list[int]], list[tuple[str, str]]]:
                     if not (0 <= ny < rows and 0 <= nx < cols) or owner[ny][nx] >= 0:
                         continue
                     nch = cells[ny][nx]
-                    same = _kind(nch) == kind and (kind != "door" or nch == cells[r][c])
+                    same = _kind(nch) == kind and (kind != "door" or nch == cells[r][c]) and level[ny][nx] == level[r][c]
                     if same:
                         owner[ny][nx] = sid
                         stack.append((ny, nx))
@@ -131,31 +161,62 @@ def compile_grid(grid: str, style_seed: int | None = None, player_angle: int = 0
     if unknown:
         raise ValueError(f"unknown grid characters: {sorted(unknown)}")
     rows, cols = len(cells), len(cells[0])
-    owner, groups = _sectors(cells)
+    level = _levels(cells) if "=" in grid else None
+    owner, groups = _sectors(cells, level)
     styles = list(ROOM_STYLES)
     if style_seed is not None:
         random.Random(style_seed).shuffle(styles)
 
     b = _Builder(rows)
-    for sid, (kind, ch) in enumerate(groups):
+    def high(sid: int) -> bool:
+        return len(groups[sid]) > 2 or groups[sid][0] == "lift"
+
+    # Low areas beside a lift get a tall ceiling: stepping off a raised lift needs head room.
+    tall = set()
+    for r in range(rows):
+        for c in range(cols):
+            if owner[r][c] >= 0 and groups[owner[r][c]][0] == "lift":
+                for dy, dx in NEIGHBOUR.values():
+                    ny, nx = r + dy, c + dx
+                    if 0 <= ny < rows and 0 <= nx < cols and owner[ny][nx] >= 0:
+                        tall.add(owner[ny][nx])
+
+    for sid, group in enumerate(groups):
+        kind, ch = group[0], group[1]
         floor, wall = styles[sid % len(styles)]
+        lo = HIGH if len(group) > 2 else 0
         if kind == "room":
+            ceiling = HIGH + 128 if sid in tall else lo + 128
             b.sectors.append(
-                f'sector {{ texturefloor = "{floor}"; textureceiling = "CEIL1_1"; heightfloor = 0; heightceiling = 128; lightlevel = 192; }}'
+                f'sector {{ texturefloor = "{floor}"; textureceiling = "CEIL1_1"; heightfloor = {lo}; heightceiling = {ceiling}; lightlevel = 192; }}'
+            )
+        elif kind == "door" and ch == "G":
+            b.sectors.append(
+                f'sector {{ texturefloor = "FLAT5_4"; textureceiling = "CEIL1_1"; heightfloor = 0; heightceiling = 0; lightlevel = 192; id = {GATE_TAG}; }}'
             )
         elif kind == "door":
             b.sectors.append(
                 'sector { texturefloor = "FLAT5_4"; textureceiling = "CEIL1_1"; heightfloor = 0; heightceiling = 0; lightlevel = 192; }'
             )
+        elif kind == "tele":
+            b.sectors.append(
+                f'sector {{ texturefloor = "GATE1"; textureceiling = "CEIL1_1"; heightfloor = {lo}; heightceiling = {lo + 128}; lightlevel = 224; }}'
+            )
+        elif kind == "lift":
+            b.sectors.append(
+                f'sector {{ texturefloor = "STEP2"; textureceiling = "CEIL1_1"; heightfloor = {HIGH}; heightceiling = {HIGH + 128}; lightlevel = 192; id = {LIFT_TAG}; }}'
+            )
         else:
             b.sectors.append(
-                'sector { texturefloor = "GATE3"; textureceiling = "CEIL1_1"; heightfloor = 0; heightceiling = 128; lightlevel = 192; }'
+                f'sector {{ texturefloor = "GATE3"; textureceiling = "CEIL1_1"; heightfloor = {lo}; heightceiling = {lo + 128}; lightlevel = 192; }}'
             )
 
     def wall_texture(sid: int) -> str:
         kind = groups[sid][0]
         if kind == "door":
             return "DOORTRAK"
+        if kind == "lift":
+            return "PLAT1"
         return styles[sid % len(styles)][1]
 
     runs: dict[tuple, list] = {}
@@ -187,13 +248,13 @@ def compile_grid(grid: str, style_seed: int | None = None, player_angle: int = 0
                 start, end = _edge(r, c, side, rows)
                 line_pos = start[0] if side in ("W", "E") else start[1]
                 if nsid < 0:
-                    switch = inside and cells[ny][nx] == "X"
+                    switch = inside and cells[ny][nx] in SWITCH_TEXTURE and cells[ny][nx]
                     add_run(("wall", sid, side, line_pos, switch), start, end)
                     continue
                 if nsid == sid:
                     continue
                 kind, nkind = groups[sid][0], groups[nsid][0]
-                front_is_me = kind == "room" or (kind == "door" and nkind == "exit") or (kind == "door" and nkind == "door" and sid < nsid)
+                front_is_me = (kind == "room" and not (nkind == "room" and sid > nsid)) or (kind == "door" and nkind in ("exit", "tele", "lift")) or (kind == "door" and nkind == "door" and sid < nsid) or (kind == "lift" and nkind in ("exit", "tele"))
                 if not front_is_me:
                     continue
                 add_run(("two", sid, nsid, side, line_pos), start, end)
@@ -203,7 +264,12 @@ def compile_grid(grid: str, style_seed: int | None = None, player_angle: int = 0
             v1, v2 = b.vertex(*start), b.vertex(*end)
             if key[0] == "wall":
                 _, sid, _, _, switch = key
-                if switch:
+                if switch == "S":
+                    front = b.side(sid, middle=SWITCH_TEXTURE["S"])
+                    b.linedefs.append(
+                        f"linedef {{ v1 = {v1}; v2 = {v2}; sidefront = {front}; blocking = true; dontpegbottom = true; special = 11; arg0 = {GATE_TAG}; arg1 = 16; playeruse = true; }}"
+                    )
+                elif switch:
                     front = b.side(sid, middle="SW1EXIT")
                     b.linedefs.append(
                         f"linedef {{ v1 = {v1}; v2 = {v2}; sidefront = {front}; blocking = true; dontpegbottom = true; special = 243; playeruse = true; }}"
@@ -216,7 +282,34 @@ def compile_grid(grid: str, style_seed: int | None = None, player_angle: int = 0
                 continue
             _, sid, nsid, _, _ = key
             kind, nkind = groups[sid][0], groups[nsid][0]
-            if nkind == "door" and kind != "door":
+            step = high(sid) != high(nsid) or "lift" in (kind, nkind)
+            if step and nkind not in ("door",):
+                # Floors or ceilings differ: both sides need upper and lower textures. A lift's faces
+                # lower it when USEd (from below, or from the top to ride down).
+                tex = wall_texture(nsid if nkind == "lift" else sid)
+                front = b.side(sid, top=tex, bottom=tex)
+                back = b.side(nsid, top=tex, bottom=tex)
+                extra = ""
+                if nkind == "lift" or kind == "lift":
+                    extra = f" special = 62; arg0 = {LIFT_TAG}; arg1 = 32; arg2 = 105; playeruse = true; repeatspecial = true;"
+                if nkind == "tele":
+                    extra = f" special = 70; arg0 = {TELEPORT_TID}; playercross = true; repeatspecial = true;"
+                elif nkind == "exit":
+                    extra = " special = 243; playercross = true;"
+                b.linedefs.append(f"linedef {{ v1 = {v1}; v2 = {v2}; sidefront = {front}; sideback = {back}; twosided = true;{extra} }}")
+            elif nkind == "door" and kind != "door" and groups[nsid][1] == "G":
+                front = b.side(sid, top="BIGDOOR6")
+                back = b.side(nsid)
+                b.linedefs.append(
+                    f"linedef {{ v1 = {v1}; v2 = {v2}; sidefront = {front}; sideback = {back}; twosided = true; }}"
+                )
+            elif nkind == "tele":
+                front = b.side(sid)
+                back = b.side(nsid)
+                b.linedefs.append(
+                    f"linedef {{ v1 = {v1}; v2 = {v2}; sidefront = {front}; sideback = {back}; twosided = true; special = 70; arg0 = {TELEPORT_TID}; playercross = true; repeatspecial = true; }}"
+                )
+            elif nkind == "door" and kind != "door":
                 tex, lock = DOOR_STYLE[groups[nsid][1]]
                 front = b.side(sid, top=tex)
                 back = b.side(nsid)
@@ -250,8 +343,9 @@ def compile_grid(grid: str, style_seed: int | None = None, player_angle: int = 0
             x = c * CELL + CELL // 2
             y = (rows - 1 - r) * CELL + CELL // 2
             angle = player_angle if ch == "P" else 180
+            tid = f"id = {TELEPORT_TID}; " if ch == "t" else ""
             things.append(
-                f"thing {{ x = {x:.1f}; y = {y:.1f}; angle = {angle}; type = {THINGS[ch]}; skill1 = true; skill2 = true; skill3 = true; skill4 = true; skill5 = true; single = true; }}"
+                f"thing {{ {tid}x = {x:.1f}; y = {y:.1f}; angle = {angle}; type = {THINGS[ch]}; skill1 = true; skill2 = true; skill3 = true; skill4 = true; skill5 = true; single = true; }}"
             )
 
     verts = sorted(b.vertices.items(), key=lambda kv: kv[1])

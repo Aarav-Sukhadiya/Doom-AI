@@ -7,7 +7,7 @@ here; the network code it shares with training lives in `submission/` and traini
 
 | File | What it does |
 | --- | --- |
-| `doomai/maps/grid.py` | Turns a small text drawing of a level into a real DOOM map (UDMF), with doors, coloured locked doors, keys, enemies, items and exits. |
+| `doomai/maps/grid.py` | Turns a small text drawing of a level into a real DOOM map (UDMF), with doors, coloured locked doors, keys, enemies, items, exits, lifts, teleporters and remote switches with gates. |
 | `doomai/maps/generate.py` | Makes random levels in four tiers: combat rooms, multi-room levels with doors, one key and lock, two keys and locks. Every level is solved by a search before it is used, and seeds are split 80/10/10 into practice, validation and locked test levels. |
 | `doomai/maps/walker.py` | A scripted walker used only by the tests, to prove generated levels can be finished in the real game. |
 | `doomai/envs/shaped.py` | The official environment plus our practice rewards: exit, keys, doors, new areas and ground, kills, pickups, dodging fireballs, and costs for damage, dying, wasted ammo and pressing USE on a door it has no key for. These rewards exist only in training. |

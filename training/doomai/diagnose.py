@@ -75,19 +75,19 @@ def spec(run: str) -> None:
         s = json.loads(f.read_text())["summary"]
         t = s["tiers"]
         print(f"  u{f.stem.split('_u')[1]:>5s} total {s['total']:5.1f}  " + "  ".join(
-            f"{k}:{pct(t[k]['exit_rate'])}/{pct(t[k]['died'])}d" for k in ("1", "2", "3", "4", "8") if k in t))
+            f"{k}:{pct(t[k]['exit_rate'])}/{pct(t[k]['died'])}d" for k in ("1", "2", "3", "4", "8", "7") if k in t))
     d = json.loads(files[-1].read_text())
     maps = [m for m in d["maps"] if "diag" in m]
     if not maps:
         return
     print(f"  Causes on {d['snapshot']}:")
-    for tier in (1, 2, 3, 4, 8):
+    for tier in (1, 2, 3, 4, 8, 7):
         ms = [m for m in maps if m["tier"] == tier]
         dead = [m for m in ms if m["dead"]]
         stuck = [m for m in ms if not m["exit"] and not m["dead"]]
         if not ms:
             continue
-        line = f"    tier {tier if tier != 8 else '4c'}: {len(dead)} died"
+        line = f"    tier {({8: '4c', 7: '3m'}).get(tier, tier)}: {len(dead)} died"
         if dead:
             line += (f" ({sum(m['diag']['end_ammo'] <= 0 for m in dead)} with no ammo, {sum(m['diag']['end_weapon'] <= 1 for m in dead)} on fist,"
                      f" {sum(m['keys'] == 0 for m in dead)} before any key)")

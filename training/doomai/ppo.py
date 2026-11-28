@@ -116,8 +116,8 @@ def tier_summary(hist: list) -> dict:
         sub = [s for s in hist if s[end]]
         if sub:
             out[f"{end}_at"] = float(np.mean([s["steps"] / max(1.0, s.get("cap", s["steps"])) for s in sub]))
-    for kind, flag in (("switch", 1.0), ("pad", 0.0)):
-        sub = [s for s in hist if s.get("switch_exit") == flag]
+    for kind, key, flag in (("switch", "switch_exit", 1.0), ("pad", "switch_exit", 0.0), ("mechanics", "mechanics", 1.0)):
+        sub = [s for s in hist if s.get(key) == flag]
         if sub:
             out[f"{kind}_exit_rate"] = float(np.mean([s["exit"] for s in sub]))
     dead = [s for s in hist if s["dead"]]
@@ -167,9 +167,9 @@ def branch_scale(net, xt: dict, prev) -> dict:
 
 
 class Workers:
-    def __init__(self, n: int, per: int, difficulty, weights, seed: int, map_dir: str, reward: dict | None = None, hard_share: float = 0.0, freedoom_share: float = 0.0, entity_range: float = 1.0, mapping: bool = False, complex_share=None):
+    def __init__(self, n: int, per: int, difficulty, weights, seed: int, map_dir: str, reward: dict | None = None, hard_share: float = 0.0, freedoom_share: float = 0.0, entity_range: float = 1.0, mapping: bool = False, complex_share=None, practice: dict | None = None):
         self.n, self.per = n, per
-        self.complex_share = complex_share
+        self.complex_share, self.practice = complex_share, practice
         self.entity_range, self.mapping = entity_range, mapping
         self.reward, self.hard_share, self.freedoom_share = reward, hard_share, freedoom_share
         self.difficulty, self.weights, self.seed, self.map_dir = difficulty, weights, seed, map_dir
@@ -181,7 +181,7 @@ class Workers:
 
     def _start(self, i: int, seed: int) -> None:
         parent, child = self.ctx.Pipe()
-        p = self.ctx.Process(target=worker_main, args=(child, i, self.per, self.difficulty, self.weights, seed, self.map_dir, self.reward, self.hard_share, self.freedoom_share, self.entity_range, self.mapping, self.complex_share), daemon=True)
+        p = self.ctx.Process(target=worker_main, args=(child, i, self.per, self.difficulty, self.weights, seed, self.map_dir, self.reward, self.hard_share, self.freedoom_share, self.entity_range, self.mapping, self.complex_share, self.practice), daemon=True)
         p.start()
         child.close()
         self.remotes[i], self.procs[i] = parent, p
@@ -375,6 +375,9 @@ def main(argv=None) -> None:
     p.add_argument("--hard-share", type=float, default=0.0, help="share of practice levels generated at full difficulty")
     p.add_argument("--fire-mask", action="store_true", help="block ATTACK when no enemy is in view (action mask from observation fields)")
     p.add_argument("--freedoom-share", type=float, default=0.0, help="share of practice episodes on real Freedoom 2 levels MAP01-MAP20 (logged as tier5)")
+    p.add_argument("--mechanics-share", type=float, default=0.0, help="share of tier 2-4 practice levels with lifts, remote switches and gates, and teleporters")
+    p.add_argument("--tier4-ammo", type=int, default=0, help="extra ammo pickups added to every tier-4 practice level (test levels unchanged)")
+    p.add_argument("--freedoom-ticks", type=int, default=4200, help="tick cap for practice games on real Freedoom maps")
     p.add_argument("--aim-mask", action="store_true", help="fire only when an enemy is near the crosshair (needs --fire-mask)")
     p.add_argument("--use-release", action="store_true", help="long USE cooldown only after pressing at a door; elsewhere just one decision to release (needed for exit switches)")
     p.add_argument("--complex-share", type=float, default=0.0, help="share of tier-4 practice levels built as the complex variant (logged as tier6 / t4c); live-adjustable via complex_share in tier_weights.json")
@@ -443,7 +446,8 @@ def main(argv=None) -> None:
         stale.unlink(missing_ok=True)
     workers = Workers(args.workers, args.envs_per_worker, difficulty, weights, args.seed * 1000, map_dir,
                       reward={"subgoal": args.subgoal}, hard_share=args.hard_share, freedoom_share=args.freedoom_share,
-                      entity_range=args.entity_range, mapping=args.map, complex_share=complex_share)
+                      entity_range=args.entity_range, mapping=args.map, complex_share=complex_share,
+                      practice={"mechanics_share": args.mechanics_share, "tier4_ammo": args.tier4_ammo, "freedoom_ticks": args.freedoom_ticks})
     W, P = args.workers, args.envs_per_worker
     B, T, L = W * P, args.rollout, args.chunk
     n_chunks = T // L

@@ -55,6 +55,7 @@ class Level:
     locks: list[str] = field(default_factory=list)
     shortest_steps: int = 0
     complex: bool = False
+    mechanics: str = ""  # lift / gate / tele: real-map mechanics in this practice level
 
 
 class _Canvas:
@@ -141,7 +142,7 @@ def _subtree(rooms: list[Room], idx: int) -> set[int]:
 
 
 def _empty_cells(canvas: _Canvas, room: Room, rng: random.Random) -> list[tuple[int, int]]:
-    cells = [(yy, xx) for yy, xx in room.cells() if canvas.g[yy][xx] == "."]
+    cells = [(yy, xx) for yy, xx in room.cells() if canvas.g[yy][xx] in ".="]
     rng.shuffle(cells)
     return cells
 
@@ -174,7 +175,7 @@ def _far_choice(options: list[tuple[int, int]], dist: dict, rng: random.Random) 
 
 
 def _exit_pad(canvas: _Canvas, room: Room, rng: random.Random, dist: dict) -> bool:
-    options = [(yy, xx) for yy, xx in room.cells() if canvas.g[yy][xx] == "."]
+    options = [(yy, xx) for yy, xx in room.cells() if canvas.g[yy][xx] in ".="]
     if not options:
         return False
     yy, xx = _far_choice(options, dist, rng)
@@ -182,14 +183,14 @@ def _exit_pad(canvas: _Canvas, room: Room, rng: random.Random, dist: dict) -> bo
     return True
 
 
-def _exit_switch(canvas: _Canvas, room: Room, rng: random.Random, dist: dict) -> bool:
+def _exit_switch(canvas: _Canvas, room: Room, rng: random.Random, dist: dict, ch: str = "X") -> bool:
     options = []
     for yy, xx in room.cells():
         for dy, dx in DIRS.values():
             wy, wx = yy + dy, xx + dx
             if not (1 <= wy <= canvas.size - 2 and 1 <= wx <= canvas.size - 2) or canvas.g[wy][wx] != "#":
                 continue
-            floor_neighbours = sum(canvas.g[wy + a][wx + b] not in "#X" for a, b in DIRS.values() if 0 <= wy + a < canvas.size and 0 <= wx + b < canvas.size)
+            floor_neighbours = sum(canvas.g[wy + a][wx + b] not in "#XS" for a, b in DIRS.values() if 0 <= wy + a < canvas.size and 0 <= wx + b < canvas.size)
             if floor_neighbours == 1:
                 options.append((wy, wx))
     if not options:
@@ -198,8 +199,84 @@ def _exit_switch(canvas: _Canvas, room: Room, rng: random.Random, dist: dict) ->
     for wy, wx in options:
         adjacent[(wy, wx)] = max(dist.get((wy + a, wx + b), 0) for a, b in DIRS.values())
     wy, wx = _far_choice(options, adjacent, rng)
-    canvas.g[wy][wx] = "X"
+    canvas.g[wy][wx] = ch
     return True
+
+
+def _leaves(rooms: list[Room]) -> list[int]:
+    return [i for i in range(1, len(rooms)) if not any(r.parent == i for r in rooms)]
+
+
+def _mechanics(rng: random.Random, canvas: _Canvas, rooms: list[Room], exit_room: int, player) -> list[str]:
+    """Add the mechanics real maps are full of, each where the route needs it:
+    lift  - a side room (preferably the exit room or a key room) is raised; its entry cell is a lift
+    tele  - the exit room is sealed off and reached through a teleporter pad behind every lock
+    gate  - a door on the way to the exit (or the pad) only opens from a switch not behind it."""
+    applied = []
+    locked = set()
+    for i, r in enumerate(rooms):
+        if i and canvas.g[r.door[0]][r.door[1]] in "RBY":
+            locked |= _subtree(rooms, i)
+
+    if rng.random() < 0.6:
+        options = []
+        for i in _leaves(rooms):
+            r = rooms[i]
+            end = r.corridor[-1]
+            entry = next(((yy, xx) for yy, xx in r.cells() if abs(yy - end[0]) + abs(xx - end[1]) == 1), None)
+            door = canvas.g[r.door[0]][r.door[1]]
+            if entry is None or canvas.g[entry[0]][entry[1]] != "." or (r.door == end and door in "RBY"):
+                continue
+            if any(canvas.g[yy][xx] == "P" for yy, xx in r.cells()) or r.w * r.h < 4:
+                continue
+            useful = i == exit_room or any(canvas.g[yy][xx] in "rby" for yy, xx in r.cells())
+            options.append((useful, rng.random(), i, entry))
+        if options:
+            _, _, i, entry = max(options)
+            r = rooms[i]
+            if r.door == r.corridor[-1] and canvas.g[r.door[0]][r.door[1]] == "D":
+                canvas.g[r.door[0]][r.door[1]] = "."
+            for yy, xx in r.cells():
+                if canvas.g[yy][xx] == ".":
+                    canvas.g[yy][xx] = "="
+            canvas.g[entry[0]][entry[1]] = "L"
+            applied.append("lift")
+
+    target = exit_room
+    if rng.random() < 0.7 and exit_room and exit_room in _leaves(rooms):
+        x = rooms[exit_room]
+        sealable = all(canvas.g[yy][xx] in ".D" for yy, xx in x.corridor) and not any(canvas.g[yy][xx] == "L" for yy, xx in x.cells())
+        lock_rooms = [i for i in range(1, len(rooms)) if canvas.g[rooms[i].door[0]][rooms[i].door[1]] in "RBY"]
+        deepest = max(lock_rooms, key=lambda i: rooms[i].depth) if lock_rooms else 0
+        hosts = [j for j in (_subtree(rooms, deepest) if lock_rooms else range(len(rooms))) if j != exit_room and not any(canvas.g[yy][xx] in "=L" for yy, xx in rooms[j].cells())]
+        pads = [(yy, xx) for j in hosts for yy, xx in rooms[j].cells() if canvas.g[yy][xx] == "." and all(canvas.g[yy + a][xx + b] in ".#" for a, b in DIRS.values())]
+        dest = [(yy, xx) for yy, xx in x.cells() if canvas.g[yy][xx] == "."]
+        if sealable and pads and len(dest) > 1:
+            for yy, xx in x.corridor:
+                canvas.g[yy][xx] = "#"
+            ty, tx = rng.choice(dest)
+            canvas.g[ty][tx] = "t"
+            py, px = rng.choice(pads)
+            canvas.g[py][px] = "T"
+            target = next(j for j in hosts if (py, px) in set(rooms[j].cells()))
+            applied.append("tele")
+
+    if rng.random() < 0.6:
+        route = [i for i in _path_to_root(rooms, target) if i and canvas.g[rooms[i].door[0]][rooms[i].door[1]] in ".D"]
+        if route:
+            gate = rng.choice(route)
+            behind = _subtree(rooms, gate)
+            spots = [j for j in range(len(rooms)) if j not in behind and j not in locked and not any(canvas.g[yy][xx] in "=L" for yy, xx in rooms[j].cells())]
+            rng.shuffle(spots)
+            dist = _distances(canvas, player)
+            for j in spots:
+                if _exit_switch(canvas, rooms[j], rng, dist, "S"):
+                    gy, gx = rooms[gate].door
+                    canvas.g[gy][gx] = "G"
+                    applied.append("gate")
+                    break
+
+    return applied
 
 
 def _add_pillars(canvas: _Canvas, room: Room, rng: random.Random, count: int) -> None:
@@ -220,15 +297,28 @@ def _crop(canvas: _Canvas) -> list[str]:
 
 
 def solve_path(lines: list[str]) -> list[tuple[int, int]] | None:
-    """Shortest cell path from P to an exit cell (E, or the X switch itself), collecting keys on the way."""
+    """Shortest cell path from P to an exit cell (E, or the X switch itself), collecting keys on the way.
+    Mechanics: an S switch is "entered" (pressed) from its floor cell and opens every G; stepping onto
+    a T pad continues from the t destination; lifts (L) and high floor (=) are walkable."""
     start = next((r, c) for r, line in enumerate(lines) for c, ch in enumerate(line) if ch == "P")
-    key_bit = {"r": 1, "b": 2, "y": 4}
-    lock_bit = {"R": 1, "B": 2, "Y": 4}
+    dest = next(((r, c) for r, line in enumerate(lines) for c, ch in enumerate(line) if ch == "t"), None)
+    key_bit = {"r": 1, "b": 2, "y": 4, "S": 8}
+    lock_bit = {"R": 1, "B": 2, "Y": 4, "G": 8}
     parent = {(start, 0): None}
     queue = deque([(start, 0)])
     while queue:
         (r, c), keys = queue.popleft()
-        for dy, dx in DIRS.values():
+        if lines[r][c] == "T" and dest is not None:
+            state = (dest, keys)
+            if state not in parent:
+                parent[state] = ((r, c), keys)
+                queue.append(state)
+            continue
+        if lines[r][c] == "S":
+            moves = [(dy, dx) for dy, dx in DIRS.values() if lines[r + dy][c + dx] not in "#XS"]
+        else:
+            moves = list(DIRS.values())
+        for dy, dx in moves:
             nr, nc = r + dy, c + dx
             ch = lines[nr][nc]
             if ch in "XE":
@@ -261,7 +351,7 @@ def _populate(canvas, rooms, rng, n_enemies, pool, n_health, n_ammo, n_armor, sk
             _place(canvas, rooms[rng.randrange(len(rooms))], rng.choice(pool_items), rng)
 
 
-def _build(tier: int, rng: random.Random, difficulty: float, complex_: bool = False):
+def _build(tier: int, rng: random.Random, difficulty: float, complex_: bool = False, mechanics: bool = False):
     canvas = _Canvas(72)
     max_corridor = 6 if complex_ else 4
     if tier == 1:
@@ -331,6 +421,7 @@ def _build(tier: int, rng: random.Random, difficulty: float, complex_: bool = Fa
                     if canvas.g[yy][xx] == ".":
                         canvas.g[yy][xx] = "D"
 
+    applied = _mechanics(rng, canvas, rooms, exit_room, player) if mechanics else []
     dist = _distances(canvas, player)
     exit_kind = "switch" if rng.random() < 0.3 else "pad"
     if exit_kind == "switch" and not _exit_switch(canvas, rooms[exit_room], rng, dist):
@@ -353,7 +444,7 @@ def _build(tier: int, rng: random.Random, difficulty: float, complex_: bool = Fa
     else:
         pool = HITSCAN + MELEE_PROJ + HARD
         _populate(canvas, rooms, rng, rng.randint(4, 6 + int(6 * difficulty)), pool, rng.randint(0, 2), rng.randint(0, 1), rng.randint(0, 1))
-    return _crop(canvas), exit_kind, locks
+    return _crop(canvas), exit_kind, locks, applied
 
 
 EXPECTED_LOCKS = {1: 0, 2: 0, 3: 1, 4: 2}
@@ -373,7 +464,7 @@ def _add_weapons(lines: list[str], wrng: random.Random) -> list[str]:
         free = [
             (r, c) for r, row in enumerate(rows) for c, cell in enumerate(row)
             if cell == "." and all(
-                0 <= r + dr < len(rows) and 0 <= c + dc < len(rows[r + dr]) and rows[r + dr][c + dc] not in "DRBYEP"
+                0 <= r + dr < len(rows) and 0 <= c + dc < len(rows[r + dr]) and rows[r + dr][c + dc] not in "DRBYEPGLTS"
                 for dr, dc in DIRS.values()
             )
         ]
@@ -383,37 +474,55 @@ def _add_weapons(lines: list[str], wrng: random.Random) -> list[str]:
     return ["".join(row) for row in rows]
 
 
+def _add_ammo(lines: list[str], arng: random.Random, count: int) -> list[str]:
+    """Practice only: drop `count` clips or shell boxes on empty floor (high floor included)."""
+    rows = [list(line) for line in lines]
+    free = [(r, c) for r, row in enumerate(rows) for c, cell in enumerate(row) if cell in ".="]
+    for r, c in arng.sample(free, min(count, len(free))):
+        rows[r][c] = arng.choice("aae")
+    return ["".join(row) for row in rows]
+
+
 def _all_reachable(lines: list[str]) -> bool:
     start = next((r, c) for r, line in enumerate(lines) for c, ch in enumerate(line) if ch == "P")
+    dest = next(((r, c) for r, line in enumerate(lines) for c, ch in enumerate(line) if ch == "t"), None)
     seen = {start}
     queue = deque([start])
     while queue:
         r, c = queue.popleft()
-        for dy, dx in DIRS.values():
-            n = (r + dy, c + dx)
-            if n not in seen and lines[n[0]][n[1]] not in "#X":
+        nexts = [(r + dy, c + dx) for dy, dx in DIRS.values()]
+        if lines[r][c] == "T" and dest is not None:
+            nexts.append(dest)
+        for n in nexts:
+            if n not in seen and lines[n[0]][n[1]] not in "#XS":
                 seen.add(n)
                 queue.append(n)
-    open_cells = sum(ch not in "#X" for line in lines for ch in line)
+    open_cells = sum(ch not in "#XS" for line in lines for ch in line)
     return len(seen) == open_cells
 
 
-def generate(tier: int, seed: int, difficulty: float = 1.0, complex: bool = False) -> Level:
+def generate(tier: int, seed: int, difficulty: float = 1.0, complex: bool = False, mechanics: bool = False, extra_ammo: int = 0) -> Level:
     """A solvable level for `tier` (1-4). `difficulty` in [0, 1] scales size and enemy count.
-    `complex` (tier 4 only) builds the larger variant with more doors and up to three locks."""
+    `complex` (tier 4 only) builds the larger variant with more doors and up to three locks.
+    `mechanics` (tiers 2-4, practice only) adds lifts, remote switches with gates and teleporters.
+    `extra_ammo` (practice only) adds that many ammo pickups from a separate random stream, so the
+    level is otherwise the same as without it."""
     if tier not in TIERS:
         raise ValueError(f"tier must be one of {TIERS}")
     if complex and tier != 4:
         raise ValueError("only tier 4 has a complex variant")
-    rng = random.Random(f"{tier}{'c' if complex else ''}-{seed}-{difficulty:.3f}")
+    if mechanics and tier == 1:
+        raise ValueError("tier 1 is a single arena; mechanics need tiers 2-4")
+    tag = ("c" if complex else "") + ("m" if mechanics else "")
+    rng = random.Random(f"{tier}{tag}-{seed}-{difficulty:.3f}")
     for _ in range(50):
         try:
-            built = _build(tier, rng, difficulty, complex)
+            built = _build(tier, rng, difficulty, complex, mechanics)
         except IndexError:
             continue
         if built is None:
             continue
-        lines, exit_kind, locks = built
+        lines, exit_kind, locks, applied = built
         if sum(ch == "P" for line in lines for ch in line) != 1 or not (len(locks) == EXPECTED_LOCKS[tier] or complex and len(locks) == 3):
             continue
         if not _all_reachable(lines):
@@ -424,7 +533,9 @@ def generate(tier: int, seed: int, difficulty: float = 1.0, complex: bool = Fals
         steps = moves * 2
         ticks = int(min(10500, max(6300 if complex else TICK_FLOOR[tier], steps * 4 * 5)))
         lines = _add_weapons(lines, random.Random(f"weapons-{tier}{'c' if complex else ''}-{seed}-{difficulty:.3f}"))
-        return Level("\n".join(lines), tier, seed, rng.randrange(0, 360, 45), ticks, exit_kind, locks, steps, complex)
+        if extra_ammo:
+            lines = _add_ammo(lines, random.Random(f"ammo-{tier}{tag}-{seed}-{difficulty:.3f}"), extra_ammo)
+        return Level("\n".join(lines), tier, seed, rng.randrange(0, 360, 45), ticks, exit_kind, locks, steps, complex, ",".join(applied))
     raise RuntimeError(f"could not build a solvable tier {tier} level for seed {seed}")
 
 

@@ -76,6 +76,9 @@ branch (`submission/weights/config.json`). Inference takes about 2 ms per decisi
   locked test levels. The agent also practises on Freedoom 2 MAP01-28 and Freedoom 1 E1M1-E4M9 (15 to 18% of games,
   sometimes at easier skill); Freedoom 2 MAP29, MAP30 and MAP32 are only used for testing (MAP21-28 joined
   practice in main21; MAP31 starts the player in a cage).
+- **Real-map mechanics** (practice only, `--mechanics-share`): tier 2-4 levels can get a raised room reached by a
+  lift, a gate on the route that only a remote switch elsewhere opens, and an exit room reachable only through a
+  teleporter, the things Freedoom maps are full of. The spec test reports these levels as their own row.
 - **Curriculum**: per-tier difficulty rises by 0.1 when the recent exit rate passes 0.45 and falls by 0.05 below
   0.15; 35% of games are forced to full difficulty. `focus.py` shifts the tier mix from spec-test results (the
   submitted agent was trained with weights 1.25 / 1 / 1 / 1.25 for tiers 1 to 4).

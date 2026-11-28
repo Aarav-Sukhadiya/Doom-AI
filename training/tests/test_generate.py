@@ -85,6 +85,51 @@ def test_complex_tier4_loads_and_walker_reaches_exit(seed, tmp_path):
     assert result["exit_reached"]
 
 
+def _with_mechanic(name, tiers=(2, 3, 4)):
+    for seed in range(200):
+        for tier in tiers:
+            level = generate(tier, seed, 1.0, mechanics=True)
+            if name in level.mechanics.split(","):
+                return level
+    raise AssertionError(f"no level with {name}")
+
+
+def test_mechanics_levels_are_solvable_and_practice_only():
+    seen = set()
+    for tier in (2, 3, 4):
+        for seed in range(40):
+            level = generate(tier, seed, 1.0, mechanics=True)
+            assert solve(level.grid.splitlines()) is not None
+            assert len(level.locks) == {2: 0, 3: 1, 4: 2}[tier]
+            seen |= set(filter(None, level.mechanics.split(",")))
+    assert seen == {"lift", "gate", "tele"}
+    assert generate(3, 5).mechanics == "" and generate(3, 5).grid != generate(3, 5, mechanics=True).grid
+    with pytest.raises(ValueError):
+        generate(1, 1, mechanics=True)
+
+
+def test_extra_ammo_keeps_the_layout():
+    plain, more = generate(4, 12), generate(4, 12, extra_ammo=3)
+    a, b = plain.grid.splitlines(), more.grid.splitlines()
+    changed = [(x, y) for r in range(len(a)) for x, y in zip(a[r], b[r]) if x != y]
+    assert len(changed) == 3 and all(x in ".=" and y in "ae" for x, y in changed)
+
+
+@pytest.mark.parametrize("name", ["lift", "gate", "tele"])
+def test_mechanics_walker_reaches_exit_in_engine(name, tmp_path):
+    level = _with_mechanic(name)
+    grid = re.sub("[zscidkl]", "v", level.grid)  # monsters out; an item keeps the cell's floor height
+    lines = grid.splitlines()
+    path = write_grid_wad(grid, tmp_path / "m.wad", player_angle=level.player_angle)
+    if "gate" in level.mechanics:
+        assert 0 in load_mapinfo(path, "MAP01").door_sectors.values()
+    env = make_env(str(path), "MAP01", episode_ticks=20000)
+    env.reset(seed=0)
+    result = walk(env, lines, solve_path(lines), max_steps=4000)
+    env.close()
+    assert result["exit_reached"], (level.tier, level.seed, level.mechanics)
+
+
 def test_bug_hunt_regressions():
     generate(3, 1661, 0.75)
     assert len(generate(4, 255, 0.0).locks) == 2
