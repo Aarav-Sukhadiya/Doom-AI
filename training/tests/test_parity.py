@@ -329,3 +329,18 @@ def test_use_cooldown_long_only_at_doors():
     assert list(next_use_cooldown(np.zeros(2), pressed, rays, True)) == [USE_COOLDOWN, 1]
     assert list(next_use_cooldown(np.zeros(2), pressed, rays, False)) == [USE_COOLDOWN, USE_COOLDOWN]
     assert list(next_use_cooldown(np.array([1, 5]), np.array([False, False]), rays, True)) == [0, 4]
+
+
+def test_aim_mask_only_near_the_crosshair():
+    from doomobs import aim_ok
+
+    feats = np.zeros((3, 5), np.float32)
+    etype = np.array([3, 3, 5])
+    mask = np.array([1.0, 0.0, 1.0], np.float32)
+    feats[0] = [200 / 1024, np.sin(np.radians(25)), np.cos(np.radians(25)), 0, 0]  # imp 25 degrees off at 200 units
+    assert aim_ok(feats, etype, mask) == 0.0
+    feats[0, 1:3] = [np.sin(np.radians(5)), np.cos(np.radians(5))]
+    assert aim_ok(feats, etype, mask) == 1.0
+    feats[0] = [40 / 1024, np.sin(np.radians(30)), np.cos(np.radians(30)), 0, 0]  # close enough that 30 degrees still hits
+    assert aim_ok(feats, etype, mask) == 1.0
+    assert aim_ok(feats, np.array([5, 5, 5]), mask) == 0.0  # only items in view

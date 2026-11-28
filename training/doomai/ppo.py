@@ -375,6 +375,7 @@ def main(argv=None) -> None:
     p.add_argument("--hard-share", type=float, default=0.0, help="share of practice levels generated at full difficulty")
     p.add_argument("--fire-mask", action="store_true", help="block ATTACK when no enemy is in view (action mask from observation fields)")
     p.add_argument("--freedoom-share", type=float, default=0.0, help="share of practice episodes on real Freedoom 2 levels MAP01-MAP20 (logged as tier5)")
+    p.add_argument("--aim-mask", action="store_true", help="fire only when an enemy is near the crosshair (needs --fire-mask)")
     p.add_argument("--use-release", action="store_true", help="long USE cooldown only after pressing at a door; elsewhere just one decision to release (needed for exit switches)")
     p.add_argument("--complex-share", type=float, default=0.0, help="share of tier-4 practice levels built as the complex variant (logged as tier6 / t4c); live-adjustable via complex_share in tier_weights.json")
     p.add_argument("--eval-freedoom", action="store_true", help="background validation also plays held-out Freedoom 2 MAP29, MAP30 and MAP32")
@@ -399,10 +400,13 @@ def main(argv=None) -> None:
     writer.add_text("guide", GUIDE, 0)
 
     net = DoomNet(slots=args.slots, crumbs=args.crumbs, mapping=args.map, weapon=args.weapon, space=args.space).to(device)
-    (run_dir / "config.json").write_text(json.dumps({"slots": args.slots, "hidden": net.hidden, "fire_mask": args.fire_mask, "entity_range": args.entity_range, "crumbs": args.crumbs, "map": args.map, "weapon": args.weapon, "space": args.space, "use_release": args.use_release}))
+    (run_dir / "config.json").write_text(json.dumps({"slots": args.slots, "hidden": net.hidden, "fire_mask": args.fire_mask, "entity_range": args.entity_range, "crumbs": args.crumbs, "map": args.map, "weapon": args.weapon, "space": args.space, "use_release": args.use_release, "aim_mask": args.aim_mask}))
 
     def batch(observations: list) -> dict:
         arrays = stack(observations)
+        aim = arrays.pop("aim_ok", None)
+        if args.aim_mask and aim is not None:
+            arrays["attack_ok"] = aim
         if not args.fire_mask:
             arrays.pop("attack_ok", None)
         return to_tensors(arrays, device)

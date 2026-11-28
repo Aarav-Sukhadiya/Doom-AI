@@ -26,6 +26,7 @@ class DoomAgent:
         self.greedy = bool(config.get("greedy", False))
         self.fire_mask = bool(config.get("fire_mask", False))
         self.use_release = bool(config.get("use_release", False))
+        self.aim_mask = bool(config.get("aim_mask", False))
         self.net = DoomNet(hidden=int(config.get("hidden", 256)), slots=bool(config.get("slots", False)),
                            crumbs=bool(config.get("crumbs", False)), mapping=bool(config.get("map", False)),
                            weapon=bool(config.get("weapon", False)), space=bool(config.get("space", False)))
@@ -50,6 +51,9 @@ class DoomAgent:
         try:
             arrays = observe(observation, self.tracker, None if self.first else self.prev_action)
             rays = arrays["rays"]
+            aim = arrays.pop("aim_ok", None)
+            if self.aim_mask and aim is not None:
+                arrays["attack_ok"] = aim
             if not self.fire_mask:
                 arrays.pop("attack_ok", None)
             x = to_tensors({k: v[None] for k, v in arrays.items()}, self.device)

@@ -76,7 +76,25 @@ def preprocess(obs: dict) -> dict[str, np.ndarray]:
         "ent_mask": emask,
         "vitals": vitals.clip(-10.0, 10.0),
         "attack_ok": np.float32(bool(np.isin(etype[emask > 0.5], ENEMY_TYPE_IDS).any())),
+        "aim_ok": aim_ok(feats, etype, emask),
     }
+
+
+AIM_HALF_WIDTH = 32.0  # map units: a monster's radius (20-31) plus a little
+AIM_MIN_SPREAD = 0.1  # sideways offset allowed per unit of distance at range (about 6 degrees: shotgun spread)
+
+
+def aim_ok(feats: np.ndarray, etype: np.ndarray, emask: np.ndarray) -> np.float32:
+    """Is some visible enemy on the line of fire? Doom aims up and down for the player but not
+    sideways, so a shot at an enemy well off to the side is a wasted round. Uses the enemy's
+    forward and sideways offset from the observation; it never turns the player."""
+    enemy = (emask > 0.5) & np.isin(etype, ENEMY_TYPE_IDS)
+    if not enemy.any():
+        return np.float32(0.0)
+    dist = feats[enemy, 0] * 1024.0
+    ahead, side = dist * feats[enemy, 2], np.abs(dist * feats[enemy, 1])
+    on_line = (ahead > 0) & (side <= np.maximum(AIM_HALF_WIDTH, AIM_MIN_SPREAD * ahead))
+    return np.float32(bool(on_line.any()))
 
 
 SPACE_SECTORS = 8
