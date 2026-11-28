@@ -34,6 +34,7 @@ REWARD = {
     "pickup_armor": 0.005,
     "pickup_ammo": 0.01,
     "pickup_weapon": 1.5,
+    "need_boost": 4.0,  # ammo and health pickups are worth up to (1 + this) times more when running low
     "futile_use": -0.1,
     "dodge": 0.02,
     "cornered": -0.003,
@@ -51,6 +52,13 @@ AMMO_SLICE = slice(S.VITALS_INDEX["ammo_bullets"], S.VITALS_INDEX["ammo_cells"] 
 ENEMY_TYPES = np.array([i for i, t in enumerate(S.ENTITY_TYPES) if t.startswith("enemy")])
 SELECTED_AMMO = S.VITALS_INDEX["selected_weapon_ammo"]
 HEALTH = S.VITALS_INDEX["health"]
+AMMO_LOW = np.array([40.0, 8.0, 4.0, 40.0], np.float32)  # bullets, shells, rockets, cells: below this counts as running low
+HEALTH_LOW = 60.0
+
+
+def need(prev, low) -> np.ndarray:
+    """0 when stocked, rising to 1 when empty: how much the agent needs what it just picked up."""
+    return np.clip(1.0 - np.asarray(prev, np.float32) / low, 0.0, 1.0)
 PROJECTILE = S.ENTITY_TYPES.index("projectile")
 THREAT_RANGE = 0.5  # entity distance in 1024-unit steps
 VEL_RIGHT = S.VITALS_INDEX["vel_right"]
@@ -222,9 +230,9 @@ class ShapedDoomEnv(DoomEnv):
         health, armor = float(obs["vitals"][HEALTH]), float(obs["vitals"][ARMOR])
         weapons = self._weapons_owned()
         gains = {
-            "pickup_health": max(0.0, health - self._prev["health"]) if alive else 0.0,
+            "pickup_health": max(0.0, health - self._prev["health"]) * (1.0 + 0.5 * cfg["need_boost"] * float(need(self._prev["health"], HEALTH_LOW))) if alive else 0.0,
             "pickup_armor": max(0.0, armor - self._prev["armor"]) if alive else 0.0,
-            "pickup_ammo": float(np.sum(np.maximum(0.0, ammo - self._prev["ammo"]))) if alive else 0.0,
+            "pickup_ammo": float(np.sum(np.maximum(0.0, ammo - self._prev["ammo"]) * (1.0 + cfg["need_boost"] * need(self._prev["ammo"], AMMO_LOW)))) if alive else 0.0,
             "pickup_weapon": float(max(0, weapons - self._prev["weapons"])),
         }
         for k, g in gains.items():

@@ -98,8 +98,9 @@ def main() -> None:
     log = RUNS / f"{args.run}.log"
     if log.exists():
         for line in log.read_text().splitlines():
-            if line.startswith("resumed"):
-                train = []
+            resumed = re.match(r"resumed \S+ at update (\d+)", line)
+            if resumed:
+                train = [r for r in train if r["update"] <= int(resumed[1])]
             m = LINE.search(line)
             if not m:
                 continue

@@ -252,3 +252,12 @@ def test_strafing_away_from_a_fireball_is_rewarded(tmp_path):
             break
     env.close()
     assert dodged > 0
+
+
+def test_pickups_pay_more_when_running_low():
+    from doomai.envs.shaped import AMMO_LOW, HEALTH_LOW, need
+
+    assert need(0.0, HEALTH_LOW) == 1.0 and need(100.0, HEALTH_LOW) == 0.0
+    assert need(30.0, HEALTH_LOW) == 0.5
+    got = need([0.0, 8.0, 2.0, 100.0], AMMO_LOW)
+    assert list(got) == [1.0, 0.0, 0.5, 0.0]
