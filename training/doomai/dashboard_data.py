@@ -42,7 +42,7 @@ def shipped() -> list[dict]:
 
 
 HEAD_MAX = {"move": math.log(3), "strafe": math.log(3), "turn": math.log(3), "attack": math.log(2), "use": math.log(2), "weapon": math.log(2)}
-TIER_KEYS = ("exit", "dead", "timeout", "pad_exit_rate", "switch_exit_rate", "mechanics_exit_rate", "dead_dry", "dead_fist", "dead_no_key",
+TIER_KEYS = ("exit", "dead", "timeout", "dead_at", "steps", "skill", "pad_exit_rate", "switch_exit_rate", "mechanics_exit_rate", "dead_dry", "dead_fist", "dead_no_key",
              "kills", "level_enemies", "min_health", "sectors", "keys")
 
 
@@ -71,10 +71,23 @@ def diagnostics(run: str, max_rows: int = 400) -> tuple[list[dict], dict]:
         rows.append(row)
     latest = rows_all[-1] if rows_all else {}
     if latest:
-        latest = {"update": latest["update"], "tiers": {t: {k: s.get(k) for k in TIER_KEYS + ("terms", "games")} for t, s in latest["tiers"].items()},
+        latest = {"update": latest["update"], "tiers": {t: {k: s.get(k) for k in TIER_KEYS + ("terms", "games", "by_pack", "by_skill")} for t, s in latest["tiers"].items()},
                   "action_share": latest["action_share"], "grad_norm": latest["grad_norm"],
                   "branch_scale": latest["branch_scale"], "head_entropy": latest["head_entropy"]}
     return rows, latest
+
+
+def real_map_results(run: str) -> list[dict]:
+    """Every real map (Freedoom and community packs) in every spec test of this run, oldest first."""
+    rows = []
+    for f in sorted((RUNS / "spec").glob(f"{run}_u*.json"), key=lambda f: int(f.stem.split("_u")[1])):
+        d = json.loads(f.read_text())
+        for m in d["maps"]:
+            if m["tier"] in (9, 10):
+                rows.append({"update": d["update"], "map": m["map"], "kind": "Freedoom" if m["tier"] == 9 else "Community",
+                             "result": "Exit" if m["exit"] else "Died" if m["dead"] else "Out of time", "areas": m["areas"],
+                             "kills": m["kills"], "keys": m["keys"], "seconds": round(m["tics"] / 35), "points": round(m["points"]["total"], 1)})
+    return rows
 
 
 def main() -> None:
@@ -181,6 +194,7 @@ def main() -> None:
     progress["diag"] = diag_rows
     progress["diag_latest"] = diag_latest
     progress["run"] = args.run
+    progress["real_maps"] = real_map_results(args.run)
     (OUT / "progress.json").write_text(json.dumps(progress))
     print(f"spec {len(spec)}, validation {len(val)}, training {len(train)}, best {len(best)}, shipped {len(ships)}")
 

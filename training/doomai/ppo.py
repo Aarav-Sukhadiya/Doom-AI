@@ -136,6 +136,15 @@ def tier_summary(hist: list) -> dict:
     if stuck:
         out["timeout_since_progress"] = float(np.mean([s.get("since_progress", 0) for s in stuck]))
         out["timeout_keys"] = float(np.mean([s["keys"] for s in stuck]))
+    for group in ("pack", "skill"):
+        values = sorted({s[group] for s in hist if group in s}, key=str)
+        if values and any("pack" in s for s in hist):
+            out[f"by_{group}"] = {
+                str(v): {"games": len(sub), "exit": float(np.mean([s["exit"] for s in sub])), "dead": float(np.mean([s["dead"] for s in sub])),
+                         "sectors": float(np.mean([s["sectors"] for s in sub])), "kills": float(np.mean([s["kills"] for s in sub])),
+                         "steps": float(np.mean([s["steps"] for s in sub]))}
+                for v in values for sub in [[s for s in hist if s.get(group) == v]]
+            }
     terms = {k for s in hist for k in s.get("terms", {})}
     out["terms"] = {k: float(np.mean([s.get("terms", {}).get(k, 0.0) for s in hist])) for k in sorted(terms)}
     return out

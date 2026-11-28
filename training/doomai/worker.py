@@ -78,7 +78,7 @@ def worker_main(remote, worker_id: int, envs_per_worker: int, difficulty, weight
                 env = ShapedDoomEnv(wad, map_name, episode_ticks=freedoom_ticks, reward=reward_cfg)
             finally:
                 wrapper.SKILL = 3
-            env.meta = {"skill": float(skill)}
+            env.meta = {"skill": float(skill), "pack": Path(wad).stem.lower() if wad.startswith(vz_dir) else Path(wad).parent.name}
             return env, FREEDOOM_TIER if wad.startswith(vz_dir) else PACK_TIER
         w = np.array(weights[:], np.float64)
         tier = int(build_rng.choice(TIER_COUNT, p=w / w.sum())) + 1

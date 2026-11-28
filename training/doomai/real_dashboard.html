@@ -1,0 +1,253 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Doom-AI real maps</title>
+<style>
+.viz-root {
+  color-scheme: light;
+  --surface-0: #f4f4f2; --surface-1: #ffffff; --border: #e2e2de;
+  --text-primary: #191919; --text-secondary: #666666; --grid: #ececea;
+  --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600; --s5: #ee7fac; --s6: #008a17;
+  --band: rgba(0, 138, 23, 0.10); --good: #008a17; --warn: #b26b00; --bad: #c62828;
+}
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) .viz-root {
+    color-scheme: dark;
+    --surface-0: #111111; --surface-1: #191919; --border: #2c2c2c;
+    --text-primary: #efefef; --text-secondary: #9c9c9c; --grid: #262626;
+    --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05; --s5: #e24d8b; --s6: #0aac23;
+    --band: rgba(10, 172, 35, 0.14); --good: #0aac23; --warn: #d28e05; --bad: #eb6263;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; font: 14px/1.45 system-ui, sans-serif; }
+.viz-root { background: var(--surface-0); color: var(--text-primary); min-height: 100vh; padding: 24px; }
+header { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 8px; margin-bottom: 18px; }
+h1 { font-size: 20px; margin: 0; font-weight: 600; }
+h2 { font-size: 14px; margin: 0 0 2px; font-weight: 600; }
+.sub { color: var(--text-secondary); font-size: 12.5px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 16px; }
+.tile, .card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }
+.tile .v { font-size: 26px; font-weight: 600; font-variant-numeric: tabular-nums; margin-top: 2px; }
+.tile .k { color: var(--text-secondary); font-size: 12.5px; }
+.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(480px, 1fr)); gap: 16px; margin-bottom: 16px; }
+.legend { display: flex; flex-wrap: wrap; gap: 14px; margin: 6px 0 4px; font-size: 12.5px; color: var(--text-secondary); }
+.legend i { display: inline-block; width: 12px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 5px; }
+.chart { position: relative; }
+svg { display: block; width: 100%; height: auto; overflow: visible; }
+.tip { position: absolute; pointer-events: none; background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px;
+  padding: 7px 10px; font-size: 12px; box-shadow: 0 4px 14px rgba(0,0,0,.18); white-space: nowrap; display: none; z-index: 2; }
+.tip b { font-weight: 600; }
+.tip .row { display: flex; gap: 8px; justify-content: space-between; font-variant-numeric: tabular-nums; }
+.tip i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; }
+table { width: 100%; border-collapse: collapse; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--border); }
+th { color: var(--text-secondary); font-weight: 500; }
+.status { font-weight: 600; }
+.ok { color: var(--good); } .low { color: var(--warn); } .high { color: var(--bad); }
+.note { color: var(--text-secondary); font-size: 12.5px; margin-top: 6px; }
+.section { font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--text-secondary); margin: 22px 0 10px; }
+.bars { display: grid; gap: 8px; margin-top: 10px; }
+.bar-row { display: grid; grid-template-columns: 130px 1fr 110px; align-items: center; gap: 10px; font-size: 12.5px; }
+.bar-track { display: flex; height: 16px; border-radius: 4px; overflow: hidden; background: var(--grid); gap: 2px; }
+.bar-track span { display: block; height: 100%; }
+.bar-val { color: var(--text-secondary); font-variant-numeric: tabular-nums; text-align: right; }
+td.num, th.num { text-align: right; }
+.legend i.sq { width: 10px; height: 10px; border-radius: 2px; }
+.cells { display: grid; gap: 3px; font-size: 12px; }
+.cell { border-radius: 4px; padding: 3px 0; text-align: center; color: #fff; font-weight: 600; font-variant-numeric: tabular-nums; cursor: default; }
+.cell.Exit { background: var(--good); } .cell.Died { background: var(--bad); } .cell.Out { background: var(--warn); }
+.maplabel { color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+a { color: var(--s1); }
+</style>
+</head>
+<body>
+<div class="viz-root">
+  <header>
+    <div><h1 id="title">Doom-AI real maps</h1><div class="sub" id="subtitle">loading</div></div>
+    <div class="sub"><a href="index.html">Main dashboard</a> · <span id="updated"></span></div>
+  </header>
+  <div class="tiles" id="tiles"></div>
+  <div class="section">Practice on real maps</div>
+  <div class="grid2">
+    <div class="card"><h2>How community-map games end</h2><div class="sub">Last 100 practice games on the community packs, by update</div>
+      <div class="legend" id="lg-ends"></div><div class="chart" id="c-ends"></div></div>
+    <div class="card"><h2>How long it survives</h2><div class="sub">Minutes into the game when it dies (games that end in death)</div>
+      <div class="legend" id="lg-surv"></div><div class="chart" id="c-surv"></div></div>
+  </div>
+  <div class="grid2">
+    <div class="card"><h2>Areas visited per game</h2><div class="sub">Distinct sectors entered, practice games</div>
+      <div class="legend" id="lg-areas"></div><div class="chart" id="c-areas"></div></div>
+    <div class="card"><h2>By skill level</h2><div class="sub" id="skill-sub">Practice games on real maps, last 100 per kind</div><div id="t-skill"></div>
+      <div class="note">Skill 3 is what the tests use; skills 1 and 2 have fewer, weaker monsters.</div></div>
+  </div>
+  <div class="card"><h2>By map pack</h2><div class="sub" id="pack-sub">Last 100 practice games on community maps</div><div id="t-pack"></div></div>
+  <div class="section">Held-out maps (quick test, official skill 3)</div>
+  <div class="grid2">
+    <div class="card"><h2>Held-out community maps: minutes survived</h2><div class="sub">Mean per map, per snapshot; hover for areas and exits</div>
+      <div class="legend" id="lg-held"></div><div class="chart" id="c-held"></div></div>
+    <div class="card"><h2>Generated levels still solved</h2><div class="sub">5 levels per tier in each quick test, to catch forgetting</div>
+      <div class="legend" id="lg-forget"></div><div class="chart" id="c-forget"></div></div>
+  </div>
+  <div class="card"><h2>Every held-out map, every snapshot</h2><div class="sub">Each cell is one game: E exit, D died, T out of time; the number is areas visited. Hover for details.</div>
+    <div class="legend" id="lg-cells"></div><div id="c-cells"></div></div>
+</div>
+<script>
+let RUN = null;
+const css = n => getComputedStyle(document.querySelector(".viz-root")).getPropertyValue(n).trim();
+const fmt = (v, d = 2) => v == null ? "n/a" : (+v).toFixed(d);
+const pct = v => v == null ? "n/a" : Math.round(v * 100) + "%";
+const pctFmt = v => v == null ? "n/a" : Math.round(v * 100) + "%";
+const CAP_MIN = 14000 / 35 / 60;
+function lineChart(el, xs, series, opt) {
+  const W = 560, H = 230, m = {l: 44, r: 12, t: 10, b: 28};
+  const iw = W - m.l - m.r, ih = H - m.t - m.b;
+  const ux = [...new Set(xs)].sort((a, b) => a - b);
+  let x0 = Math.min(...xs), x1 = Math.max(...xs);
+  if (x1 === x0) { x0 -= 100; x1 += 100; }
+  else if (opt.dots) { const pad = (x1 - x0) * 0.05; x0 -= pad; x1 += pad; }
+  const xticks = !opt.dots ? [0, 1, 2, 3, 4].map(i => x0 + (x1 - x0) * i / 4)
+    : ux.length <= 8 ? ux : [...new Set([0, 1, 2, 3, 4].map(i => ux[Math.round(i * (ux.length - 1) / 4)]))];
+  const all = series.flatMap(s => s.ys).filter(v => v != null).concat(opt.extra || []);
+  let y0 = opt.y0 ?? Math.min(...all), y1 = opt.y1 ?? Math.max(...all);
+  if (y1 - y0 < 1e-9) { y0 -= 1; y1 += 1; }
+  if (opt.y0 == null) { const pad = (y1 - y0) * 0.08; y0 -= pad; y1 += pad; }
+  const X = v => m.l + (v - x0) / (x1 - x0) * iw, Y = v => m.t + ih - (v - y0) / (y1 - y0) * ih;
+  let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${opt.label}">`;
+  if (opt.band) s += `<rect x="${m.l}" width="${iw}" y="${Y(Math.min(opt.band[1], y1))}" height="${Math.max(0, Y(opt.band[0]) - Y(Math.min(opt.band[1], y1)))}" fill="${css("--band")}"/>`;
+  for (let i = 0; i <= 4; i++) {
+    const v = y0 + (y1 - y0) * i / 4, y = Y(v);
+    s += `<line x1="${m.l}" x2="${W - m.r}" y1="${y}" y2="${y}" stroke="${css("--grid")}"/>`;
+    s += `<text x="${m.l - 6}" y="${y + 4}" text-anchor="end" font-size="11" fill="${css("--text-secondary")}">${opt.yfmt(v)}</text>`;
+  }
+  for (const v of xticks) {
+    s += `<text x="${X(v)}" y="${H - 8}" text-anchor="middle" font-size="11" fill="${css("--text-secondary")}">${opt.dots ? "u" : ""}${Math.round(v)}</text>`;
+  }
+  if (opt.ref != null) s += `<line x1="${m.l}" x2="${W - m.r}" y1="${Y(opt.ref)}" y2="${Y(opt.ref)}" stroke="${css("--text-secondary")}" stroke-dasharray="4 4"/>`;
+  for (const se of series) {
+    let d = "", pen = false;
+    xs.forEach((x, i) => { const v = se.ys[i]; if (v == null) { pen = false; return; } d += (pen ? "L" : "M") + X(x).toFixed(1) + " " + Y(v).toFixed(1); pen = true; });
+    s += `<path d="${d}" fill="none" stroke="${css(se.c)}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
+    if (opt.dots) xs.forEach((x, i) => { if (se.ys[i] != null) s += `<circle cx="${X(x)}" cy="${Y(se.ys[i])}" r="4" fill="${css(se.c)}" stroke="${css("--surface-1")}" stroke-width="2"/>`; });
+  }
+  s += `<line class="xh" x1="0" x2="0" y1="${m.t}" y2="${m.t + ih}" stroke="${css("--text-secondary")}" stroke-width="1" visibility="hidden"/>`;
+  s += `<rect x="${m.l}" y="${m.t}" width="${iw}" height="${ih}" fill="transparent"/></svg><div class="tip"></div>`;
+  el.innerHTML = s;
+  const svg = el.querySelector("svg"), tip = el.querySelector(".tip"), xh = el.querySelector(".xh");
+  svg.addEventListener("mousemove", e => {
+    const r = svg.getBoundingClientRect(), px = (e.clientX - r.left) / r.width * W;
+    let best = 0; xs.forEach((x, i) => { if (Math.abs(X(x) - px) < Math.abs(X(xs[best]) - px)) best = i; });
+    xh.setAttribute("x1", X(xs[best])); xh.setAttribute("x2", X(xs[best])); xh.setAttribute("visibility", "visible");
+    tip.innerHTML = `<b>${opt.xname(best)}</b>` + series.map(se => `<div class="row"><span><i style="background:${css(se.c)}"></i>${se.name}</span><span>${opt.yfmt(se.ys[best], true)}</span></div>`).join("");
+    tip.style.display = "block";
+    const left = (X(xs[best]) / W) * r.width;
+    tip.style.left = (left > r.width * 0.6 ? left - tip.offsetWidth - 12 : left + 12) + "px";
+    tip.style.top = "10px";
+  });
+  svg.addEventListener("mouseleave", () => { tip.style.display = "none"; xh.setAttribute("visibility", "hidden"); });
+}
+
+function legend(id, items, square = false) {
+  document.getElementById(id).innerHTML = items.map(t => `<span><i class="${square ? "sq" : ""}" style="background:${css(t.c)}"></i>${t.name}</span>`).join("");
+}
+
+function legend(id, items, square = false) {
+  document.getElementById(id).innerHTML = items.map(t => `<span><i class="${square ? "sq" : ""}" style="background:${css(t.c)}"></i>${t.name}</span>`).join("");
+}
+
+function table(el, head, rows) {
+  el.innerHTML = `<table><thead><tr>${head.map((h, i) => `<th class="${i ? "num" : ""}">${h}</th>`).join("")}</tr></thead><tbody>` +
+    rows.map(r => `<tr>${r.map((v, i) => `<td class="${i ? "num" : ""}">${v}</td>`).join("")}</tr>`).join("") + "</tbody></table>";
+}
+
+async function draw() {
+  const p = await (await fetch("progress.json?" + Date.now())).json();
+  RUN = new URLSearchParams(location.search).get("run") || p.run;
+  document.getElementById("title").textContent = `Doom-AI real maps: ${RUN}`;
+  document.getElementById("updated").textContent = "data refreshed " + new Date().toLocaleTimeString();
+  const diag = p.diag || [], dl = p.diag_latest || {}, real = p.real_maps || [];
+  const spec = (p.spec_scores || []).filter(r => r.snapshot.startsWith(RUN + "/")).map(r => ({...r, update: +r.snapshot.split("_u")[1]})).sort((a, b) => a.update - b.update);
+  const last = diag[diag.length - 1] || {};
+  document.getElementById("subtitle").textContent = last.update ? `update ${last.update}; practice on Freedoom and ${Object.keys((dl.tiers || {})["7"]?.by_pack || {}).length} community packs, games up to ${CAP_MIN.toFixed(1)} minutes` : "waiting for data";
+
+  const held = {};
+  real.filter(r => r.kind === "Community").forEach(r => { (held[r.update] = held[r.update] || []).push(r); });
+  const ups = Object.keys(held).map(Number).sort((a, b) => a - b);
+  const lastHeld = ups.length ? held[ups[ups.length - 1]] : [];
+  const mean = (a, k) => a.length ? a.reduce((s, r) => s + r[k], 0) / a.length : null;
+  const tiles = [
+    ["Community exits (practice)", pct(last.t7_exit), "last 100 games"],
+    ["Community deaths (practice)", pct(last.t7_dead), last.t7_dead_at != null ? `on average ${(last.t7_dead_at * CAP_MIN).toFixed(1)} min in` : ""],
+    ["Areas per game (practice)", fmt(last.t7_sectors, 1), "community maps"],
+    ["Held-out maps finished", lastHeld.length ? `${lastHeld.filter(r => r.result === "Exit").length}/${lastHeld.length}` : "n/a", ups.length ? `u${ups[ups.length - 1]}, skill 3` : "first quick test pending"],
+    ["Held-out survival", lastHeld.length ? `${(mean(lastHeld, "seconds") / 60).toFixed(1)} min` : "n/a", lastHeld.length ? `${fmt(mean(lastHeld, "areas"), 1)} areas per map` : ""],
+  ];
+  document.getElementById("tiles").innerHTML = tiles.map(t => `<div class="tile"><div class="k">${t[0]}</div><div class="v">${t[1]}</div><div class="k">${t[2]}</div></div>`).join("");
+
+  const rows = diag.filter(r => r.t7_exit != null || r.t5_exit != null);
+  if (rows.length > 1) {
+    const xs = rows.map(r => r.update);
+    const ENDS = [{k: "t7_exit", name: "Exit", c: "--good"}, {k: "t7_dead", name: "Died", c: "--bad"}, {k: "t7_timeout", name: "Out of time", c: "--warn"}];
+    legend("lg-ends", ENDS);
+    lineChart(document.getElementById("c-ends"), xs, ENDS.map(e => ({...e, ys: rows.map(r => r[e.k])})), {y0: 0, y1: 1, label: "Community game endings", yfmt: pctFmt, xname: i => `update ${xs[i]}`});
+    const SURV = [{k: "t7", name: "Community maps", c: "--s1"}, {k: "t5", name: "Freedoom", c: "--s2"}];
+    legend("lg-surv", SURV);
+    lineChart(document.getElementById("c-surv"), xs, SURV.map(s => ({...s, ys: rows.map(r => r[`${s.k}_dead_at`] == null ? null : r[`${s.k}_dead_at`] * CAP_MIN)})),
+      {y0: 0, label: "Minutes survived", yfmt: v => v == null ? "n/a" : v.toFixed(1) + " min", xname: i => `update ${xs[i]}`});
+    legend("lg-areas", SURV);
+    lineChart(document.getElementById("c-areas"), xs, SURV.map(s => ({...s, ys: rows.map(r => r[`${s.k}_sectors`])})),
+      {y0: 0, label: "Areas per game", yfmt: v => v == null ? "n/a" : v.toFixed(0), xname: i => `update ${xs[i]}`});
+  }
+  const t7 = (dl.tiers || {})["7"] || {}, t5 = (dl.tiers || {})["5"] || {};
+  if (t7.by_pack) {
+    const packs = Object.entries(t7.by_pack).sort((a, b) => b[1].games - a[1].games);
+    table(document.getElementById("t-pack"), ["Pack", "Games", "Exit", "Died", "Areas", "Kills", "Minutes per game"],
+      packs.map(([k, s]) => [k, s.games, pct(s.exit), pct(s.dead), s.sectors.toFixed(1), s.kills.toFixed(1), (s.steps * 4 / 35 / 60).toFixed(1)]));
+    document.getElementById("pack-sub").textContent = `Last 100 practice games on community maps, update ${dl.update}`;
+  }
+  const skillRows = [];
+  for (const [name, t] of [["Community", t7], ["Freedoom", t5]]) {
+    for (const [k, s] of Object.entries(t.by_skill || {})) skillRows.push([`${name}, skill ${(+k).toFixed(0)}`, s.games, pct(s.exit), pct(s.dead), s.sectors.toFixed(1), (s.steps * 4 / 35 / 60).toFixed(1)]);
+  }
+  if (skillRows.length) table(document.getElementById("t-skill"), ["Maps and skill", "Games", "Exit", "Died", "Areas", "Minutes per game"], skillRows);
+
+  if (ups.length) {
+    document.getElementById("lg-held").innerHTML = "";
+    lineChart(document.getElementById("c-held"), ups, [{name: "Minutes survived", c: "--s1", ys: ups.map(u => mean(held[u], "seconds") / 60)}],
+      {dots: true, y0: 0, label: "Held-out community maps, minutes survived", yfmt: v => v == null ? "n/a" : v.toFixed(1) + " min",
+       xname: i => `u${ups[i]}: ${held[ups[i]].filter(r => r.result === "Exit").length} of ${held[ups[i]].length} finished, ${mean(held[ups[i]], "areas").toFixed(1)} areas per map`});
+  } else {
+    document.getElementById("c-held").innerHTML = `<div class="note">The first quick test runs once the next 200-update snapshot is saved.</div>`;
+  }
+  if (spec.length) {
+    const T = [{key: "tier1_exit", name: "Tier 1", c: "--s1"}, {key: "tier2_exit", name: "Tier 2", c: "--s2"}, {key: "tier3_exit", name: "Tier 3", c: "--s3"}, {key: "tier4_exit", name: "Tier 4", c: "--s4"}];
+    legend("lg-forget", T);
+    lineChart(document.getElementById("c-forget"), spec.map(r => r.update), T.map(t => ({...t, ys: spec.map(r => r[t.key])})),
+      {dots: true, y0: 0, y1: 1, label: "Generated levels", yfmt: pctFmt, xname: i => `u${spec[i].update}`});
+  } else {
+    document.getElementById("c-forget").innerHTML = `<div class="note">Waiting for the first quick test.</div>`;
+  }
+  const maps = [...new Set(real.map(r => r.map))];
+  const shown = ups.slice(-10);
+  if (maps.length && shown.length) {
+    legend("lg-cells", [{name: "Exit", c: "--good"}, {name: "Died", c: "--bad"}, {name: "Out of time", c: "--warn"}], true);
+    const at = {};
+    real.forEach(r => { at[`${r.map}|${r.update}`] = r; });
+    let h = `<div class="cells" style="grid-template-columns: 150px repeat(${shown.length}, 56px)"><div></div>` + shown.map(u => `<div class="maplabel" style="text-align:center">u${u}</div>`).join("");
+    for (const m of maps) {
+      h += `<div class="maplabel" title="${m}">${m}</div>`;
+      for (const u of shown) {
+        const r = at[`${m}|${u}`];
+        h += r ? `<div class="cell ${r.result.split(" ")[0]}" title="${m} at u${u}: ${r.result}, ${r.areas} areas, ${r.kills} kills, ${r.keys} keys, ${(r.seconds / 60).toFixed(1)} min">${r.result[0]}${r.areas}</div>` : `<div></div>`;
+      }
+    }
+    document.getElementById("c-cells").innerHTML = h + "</div>";
+  }
+}
+draw();
+setInterval(draw, 60000);
+</script>
+</body>
+</html>
