@@ -43,7 +43,8 @@ import numpy as np
 REPO = Path(__file__).resolve().parents[2]
 OUT = REPO / "runs" / "spec"
 TIER_WEIGHT = {1: 1, 2: 2, 3: 3, 4: 4}
-TIER_NAME = {1: "Combat & survival", 2: "Multi-room exploration", 3: "Long-horizon progression", 4: "Full gauntlet", 7: "Lifts, switches, teleporters (tier 3 variant)", 8: "Complex gauntlet (tier 4 variant)", 9: "Freedoom MAP29, 30, 32"}
+TIER_NAME = {1: "Combat & survival", 2: "Multi-room exploration", 3: "Long-horizon progression", 4: "Full gauntlet", 7: "Lifts, switches, teleporters (tier 3 variant)", 8: "Complex gauntlet (tier 4 variant)", 9: "Freedoom MAP29, 30, 32", 10: "Community maps (held out)"}
+PACKS = 10  # held-out maps of the community packs in doomai.realmaps, beside the total
 COMPLEX = 8  # reported beside the total, like the Freedoom maps
 MECHANICS = 7  # tier 3 levels with lifts, remote switches and teleporters, also beside the total
 PER_TIER = 25
@@ -66,7 +67,8 @@ def points(r: dict) -> dict:
 
 
 def play(job) -> dict:
-    tier, seed, weights, map_name = job
+    tier, seed, weights, map_name = job[:4]
+    real_ticks = job[4] if len(job) > 4 else FREEDOOM_TICKS
     import torch
 
     torch.set_num_threads(1)
@@ -78,7 +80,10 @@ def play(job) -> dict:
         if tier == 9:
             import vizdoom
 
-            wad, mname, ticks = str(Path(vizdoom.__file__).parent / "freedoom2.wad"), map_name, FREEDOOM_TICKS
+            wad, mname, ticks = str(Path(vizdoom.__file__).parent / "freedoom2.wad"), map_name, real_ticks
+        elif tier == PACKS:
+            wad, mname = map_name.split("|")
+            ticks = real_ticks
         else:
             from doomai.maps.generate import generate
             from doomai.maps.grid import write_grid_wad
@@ -117,7 +122,7 @@ def play(job) -> dict:
         env.close()
     s = info["episode_stats"]
     opened = env._opened & (env._door >= 0)
-    r = {"tier": tier, "seed": seed, "map": map_name if tier == 9 else f"tier4c-{seed}" if tier == COMPLEX else f"tier3m-{seed}" if tier == MECHANICS else f"tier{tier}-{seed}", "ticks": ticks,
+    r = {"tier": tier, "seed": seed, "map": map_name if tier == 9 else f"{Path(map_name.split('|')[0]).parent.name}/{map_name.split('|')[1]}" if tier == PACKS else f"tier4c-{seed}" if tier == COMPLEX else f"tier3m-{seed}" if tier == MECHANICS else f"tier{tier}-{seed}", "ticks": ticks,
          "tics": int(s["steps"]) * 4, "exit": bool(s["exit"]), "dead": bool(s["dead"]), "health": float(st["health"]),
          "kills": int(s["kills"]), "keys": int(s["keys"]), "doors": int(np.sum(opened & (env._door == 0))),
          "locked": int(np.sum(opened & (env._door > 0))), "areas": int(s["sectors"]), "pickups": int(s.get("pickups", 0)),
@@ -151,17 +156,23 @@ def summarise(results: list[dict]) -> dict:
     return out
 
 
-def run_one(weights: Path, procs: int, per_tier: int = PER_TIER, out_dir: Path = OUT) -> Path:
+def run_one(weights: Path, procs: int, per_tier: int = PER_TIER, out_dir: Path = OUT, quick: bool = False, real_ticks: int = FREEDOOM_TICKS) -> Path:
+    """quick: per_tier generated levels per tier, no complex or mechanics rows, and one held-out map
+    of each community pack; real maps (Freedoom and packs) get real_ticks."""
     from doomai.maps.generate import seeds_for
+    from doomai.realmaps import test_maps
 
     jobs = [(t, s, str(weights), None) for t in (1, 2, 3, 4) for s in seeds_for("test", per_tier, start=10_000 * t)]
-    jobs += [(COMPLEX, s, str(weights), None) for s in seeds_for("test", PER_TIER, start=40_000)]
-    jobs += [(MECHANICS, s, str(weights), None) for s in seeds_for("test", PER_TIER, start=30_000)]
-    jobs += [(9, 0, str(weights), f"MAP{k:02d}") for k in FREEDOOM_MAPS]
+    if not quick:
+        jobs += [(COMPLEX, s, str(weights), None) for s in seeds_for("test", PER_TIER, start=40_000)]
+        jobs += [(MECHANICS, s, str(weights), None) for s in seeds_for("test", PER_TIER, start=30_000)]
+    jobs += [(9, 0, str(weights), f"MAP{k:02d}", real_ticks) for k in FREEDOOM_MAPS]
+    jobs += [(PACKS, 0, str(weights), f"{r['wad']}|{r['map']}", real_ticks) for r in test_maps(1 if quick else 0)]
     with mp.get_context("forkserver").Pool(procs) as pool:
         results = pool.map(play, jobs, chunksize=1)
     run, update = weights.parent.name, int(weights.stem.split("_u")[1]) if "_u" in weights.stem else 0
     record = {"run": run, "update": update, "snapshot": f"{run}/{weights.stem}", "at": datetime.now().isoformat(timespec="seconds"), "per_tier": per_tier,
+              "quick": quick, "real_ticks": real_ticks,
               "summary": summarise(results), "maps": results}
     out_dir.mkdir(parents=True, exist_ok=True)
     path = out_dir / f"{run}_u{update}.json"
@@ -177,9 +188,11 @@ def main() -> None:
     p.add_argument("--interval", type=int, default=120)
     p.add_argument("--per-tier", type=int, default=PER_TIER, help="locked test levels per tier")
     p.add_argument("--out-dir", default=str(OUT), help="where results go (keep final picks apart from runs/spec)")
+    p.add_argument("--quick", action="store_true", help="minimal suite: --per-tier generated levels, Freedoom held-out maps, one held-out map per community pack")
+    p.add_argument("--real-ticks", type=int, default=FREEDOOM_TICKS, help="tick cap on real maps")
     args = p.parse_args()
     for w in args.weights:
-        path = run_one(Path(w), args.procs, args.per_tier, Path(args.out_dir))
+        path = run_one(Path(w), args.procs, args.per_tier, Path(args.out_dir), args.quick, args.real_ticks)
         s = json.loads(path.read_text())["summary"]
         print(f"[{datetime.now():%H:%M:%S}] {w}: spec score {s['total']} {s['categories']} stopped {s['agent_stopped']}", flush=True)
     while args.follow:
@@ -188,7 +201,7 @@ def main() -> None:
             return
         for w in sorted(run_dir.glob("model_u*.pt"), key=lambda f: int(f.stem.split("_u")[1])):
             if not (OUT / f"{args.follow}_u{int(w.stem.split('_u')[1])}.json").exists() and time.time() - w.stat().st_mtime > 20:
-                path = run_one(w, args.procs)
+                path = run_one(w, args.procs, args.per_tier, OUT, args.quick, args.real_ticks)
                 s = json.loads(path.read_text())["summary"]
                 print(f"[{datetime.now():%H:%M:%S}] {w.name}: spec score {s['total']} {s['categories']}", flush=True)
         time.sleep(args.interval)

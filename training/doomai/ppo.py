@@ -384,6 +384,8 @@ def main(argv=None) -> None:
     p.add_argument("--freedoom-share", type=float, default=0.0, help="share of practice episodes on real Freedoom 2 levels MAP01-MAP20 (logged as tier5)")
     p.add_argument("--mechanics-share", type=float, default=0.0, help="share of tier 2-4 practice levels with lifts, remote switches and gates, and teleporters")
     p.add_argument("--tier4-ammo", type=int, default=0, help="extra ammo pickups added to every tier-4 practice level (test levels unchanged)")
+    p.add_argument("--packs", action="store_true", help="also practise on the community map packs in doomai.realmaps (counts toward --freedoom-share, logged as tier7)")
+    p.add_argument("--real-skill-p", type=float, nargs=3, default=None, help="chance of skill 1, 2 and 3 on real maps in practice (default 0.1 0.2 0.7)")
     p.add_argument("--freedoom-ticks", type=int, default=4200, help="tick cap for practice games on real Freedoom maps")
     p.add_argument("--aim-mask", action="store_true", help="fire only when an enemy is near the crosshair (needs --fire-mask)")
     p.add_argument("--use-release", action="store_true", help="long USE cooldown only after pressing at a door; elsewhere just one decision to release (needed for exit switches)")
@@ -458,7 +460,8 @@ def main(argv=None) -> None:
     workers = Workers(args.workers, args.envs_per_worker, difficulty, weights, args.seed * 1000, map_dir,
                       reward={"subgoal": args.subgoal}, hard_share=args.hard_share, freedoom_share=args.freedoom_share,
                       entity_range=args.entity_range, mapping=args.map, complex_share=complex_share,
-                      practice={"mechanics_share": args.mechanics_share, "tier4_ammo": args.tier4_ammo, "freedoom_ticks": args.freedoom_ticks})
+                      practice={"mechanics_share": args.mechanics_share, "tier4_ammo": args.tier4_ammo, "freedoom_ticks": args.freedoom_ticks,
+                                "packs": args.packs, "real_skill_p": args.real_skill_p})
     W, P = args.workers, args.envs_per_worker
     B, T, L = W * P, args.rollout, args.chunk
     n_chunks = T // L
@@ -477,7 +480,7 @@ def main(argv=None) -> None:
     done_np = np.zeros((T, B), np.float32)
     boot_np = np.zeros((T, B), np.float32)  # gamma * V(last observation) where the tick cap cut an episode
 
-    tier_hist = {t: deque(maxlen=100) for t in range(1, TIER_COUNT + 3)}
+    tier_hist = {t: deque(maxlen=100) for t in range(1, TIER_COUNT + 4)}
     recent = deque(maxlen=200)
     skipped, restarts_total = 0, 0
     start = time.time()
@@ -726,7 +729,7 @@ def main(argv=None) -> None:
         w.add_scalar("ref/ev_low", 0.5, update)
         w.add_scalar("ppo/return_std", ret_norm.std, update)
         w.add_scalar("health/worker_restarts", restarts_total, update)
-        for tier in range(1, TIER_COUNT + 3):
+        for tier in range(1, TIER_COUNT + 4):
             hist = list(tier_hist[tier])
             if tier <= TIER_COUNT and weights[tier - 1] > 0:
                 w.add_scalar(f"curriculum/difficulty_t{tier}", difficulty[tier - 1], update)
@@ -746,8 +749,9 @@ def main(argv=None) -> None:
             line = " ".join(
                 (f"t{t}:exit={np.mean([s['exit'] for s in tier_hist[t]]):.2f}/d={difficulty[t-1]:.1f}" if t <= TIER_COUNT
                  else f"freedoom:exit={np.mean([s['exit'] for s in tier_hist[t]]):.2f}/areas={np.mean([s['sectors'] for s in tier_hist[t]]):.0f}" if t == TIER_COUNT + 1
-                 else f"t4c:exit={np.mean([s['exit'] for s in tier_hist[t]]):.2f}/keys={np.mean([s['keys'] for s in tier_hist[t]]):.1f}/dead={np.mean([s['dead'] for s in tier_hist[t]]):.2f}")
-                for t in list(args.tiers) + [TIER_COUNT + 1, TIER_COUNT + 2] if tier_hist[t]
+                 else f"t4c:exit={np.mean([s['exit'] for s in tier_hist[t]]):.2f}/keys={np.mean([s['keys'] for s in tier_hist[t]]):.1f}/dead={np.mean([s['dead'] for s in tier_hist[t]]):.2f}" if t == TIER_COUNT + 2
+                 else f"packs:exit={np.mean([s['exit'] for s in tier_hist[t]]):.2f}/areas={np.mean([s['sectors'] for s in tier_hist[t]]):.0f}/dead={np.mean([s['dead'] for s in tier_hist[t]]):.2f}")
+                for t in list(args.tiers) + [TIER_COUNT + 1, TIER_COUNT + 2, TIER_COUNT + 3] if tier_hist[t]
             )
             print(
                 f"[{elapsed/60:6.1f} min] update {update} steps {total_steps} {sps:5.0f}/s "

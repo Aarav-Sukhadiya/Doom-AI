@@ -16,7 +16,7 @@ from pathlib import Path
 import numpy as np
 
 REPO = Path(__file__).resolve().parents[2]
-TIER = {"1": "t1 combat", "2": "t2 rooms", "3": "t3 keycard", "4": "t4 gauntlet", "5": "freedoom", "6": "t4 complex"}
+TIER = {"1": "t1 combat", "2": "t2 rooms", "3": "t3 keycard", "4": "t4 gauntlet", "5": "freedoom", "6": "t4 complex", "7": "community"}
 MAX_ENT = {"move": np.log(3), "strafe": np.log(3), "turn": np.log(3), "attack": np.log(2), "use": np.log(2), "weapon": np.log(2)}
 
 

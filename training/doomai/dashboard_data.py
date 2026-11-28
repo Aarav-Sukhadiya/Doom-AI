@@ -103,6 +103,8 @@ def main() -> None:
             **{f"tier{k}_died": t[str(k)]["died"] for k in (1, 2, 3, 4)},
             "mech_exit": t.get("7", {}).get("exit_rate"), "mech_died": t.get("7", {}).get("died"),
             "freedoom_exit": t["9"].get("exit_rate"),
+            "packs_exit": t.get("10", {}).get("exit_rate"), "packs_areas": t.get("10", {}).get("areas"), "packs_died": t.get("10", {}).get("died"),
+            "packs_kills": t.get("10", {}).get("kills"),
             "complex_pts": t.get("8", {}).get("points"), "complex_exit": t.get("8", {}).get("exit_rate"),
             "complex_died": t.get("8", {}).get("died"), "complex_keys": t.get("8", {}).get("keys"),
             "freedoom_areas": t["9"]["areas"], "freedoom_died": t["9"]["died"],
@@ -115,7 +117,7 @@ def main() -> None:
         latest = max((RUNS / "spec").glob("*.json"), key=trained)
         d = json.loads(latest.read_text())
         write("spec_latest_maps.csv", [{
-            "snapshot": d["snapshot"], "map": m["map"], "tier": "Freedoom" if m["tier"] == 9 else "Tier 4 complex" if m["tier"] == 8 else "Tier 3 lifts, switches, teleporters" if m["tier"] == 7 else f"Tier {m['tier']}",
+            "snapshot": d["snapshot"], "map": m["map"], "tier": "Freedoom" if m["tier"] == 9 else "Community maps" if m["tier"] == 10 else "Tier 4 complex" if m["tier"] == 8 else "Tier 3 lifts, switches, teleporters" if m["tier"] == 7 else f"Tier {m['tier']}",
             "result": "Exit" if m["exit"] else "Died" if m["dead"] else "Out of time", "points": round(m["points"]["total"], 1),
             "kills": m["kills"], "keys": m["keys"], "doors": m["doors"] + m["locked"], "areas": m["areas"],
             "seconds": round(m["tics"] / 35), "worst_act_ms": m["worst_act_ms"],
@@ -178,6 +180,7 @@ def main() -> None:
                         pass
     progress["diag"] = diag_rows
     progress["diag_latest"] = diag_latest
+    progress["run"] = args.run
     (OUT / "progress.json").write_text(json.dumps(progress))
     print(f"spec {len(spec)}, validation {len(val)}, training {len(train)}, best {len(best)}, shipped {len(ships)}")
 

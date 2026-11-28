@@ -24,6 +24,7 @@ from landmarks import LandmarkTracker  # noqa: E402
 TIER_COUNT = 4
 FREEDOOM_TIER = 5
 COMPLEX_TIER = 6  # stats tag for the complex tier-4 variant
+PACK_TIER = 7  # stats tag for community map packs (doomai.realmaps)
 FREEDOOM_TRAIN_MAPS = 28  # Freedoom 2 MAP01-28; MAP29, 30 and 32 are held out for testing, MAP31 is a cage
 FREEDOOM_TICKS = 4200
 FREEDOOM1_MAPS = [f"E{e}M{m}" for e in range(1, 5) for m in range(1, 10)]
@@ -58,6 +59,12 @@ def worker_main(remote, worker_id: int, envs_per_worker: int, difficulty, weight
         real_maps = [(str(vz / "freedoom2.wad"), f"MAP{k:02d}") for k in range(1, FREEDOOM_TRAIN_MAPS + 1)]
         if (vz / "freedoom1.wad").exists():
             real_maps += [(str(vz / "freedoom1.wad"), m) for m in FREEDOOM1_MAPS]
+        if practice.get("packs"):
+            from doomai.realmaps import practice_maps
+
+            real_maps += practice_maps()
+    skill_p = practice.get("real_skill_p") or REAL_MAP_SKILL_P
+    vz_dir = str(Path(__import__("vizdoom").__file__).parent) if real_maps else ""
 
     def build(i):
         if real_maps and build_rng.random() < freedoom_share:
@@ -66,13 +73,13 @@ def worker_main(remote, worker_id: int, envs_per_worker: int, difficulty, weight
             wad, map_name = real_maps[int(build_rng.integers(len(real_maps)))]
             # Practice only: real maps sometimes on easier skills (fewer, weaker monsters) so the agent
             # lives long enough to learn their layouts. Evaluation always uses the official skill 3.
-            skill = wrapper.SKILL = int(build_rng.choice(REAL_MAP_SKILLS, p=REAL_MAP_SKILL_P))
+            skill = wrapper.SKILL = int(build_rng.choice(REAL_MAP_SKILLS, p=skill_p))
             try:
                 env = ShapedDoomEnv(wad, map_name, episode_ticks=freedoom_ticks, reward=reward_cfg)
             finally:
                 wrapper.SKILL = 3
             env.meta = {"skill": float(skill)}
-            return env, FREEDOOM_TIER
+            return env, FREEDOOM_TIER if wad.startswith(vz_dir) else PACK_TIER
         w = np.array(weights[:], np.float64)
         tier = int(build_rng.choice(TIER_COUNT, p=w / w.sum())) + 1
         if build_rng.random() < hard_share:

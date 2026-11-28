@@ -101,7 +101,7 @@ td.num, th.num { text-align: right; }
   <div class="card"><h2>Latest spec test, map by map</h2><div class="sub" id="maps-sub"></div><div id="maps"></div></div>
 </div>
 <script>
-const RUN = new URLSearchParams(location.search).get("run") || "main21";
+let RUN = new URLSearchParams(location.search).get("run");
 const SHIPPED_SPEC = 63.58;
 const TIERS = [
   {key: "tier1_exit", name: "Tier 1 combat", c: "--s1"},
@@ -118,7 +118,7 @@ const ENDS = [{k: "exit", name: "Exit", c: "--good"}, {k: "dead", name: "Died", 
 const HEADS = [{k: "move", name: "Move", c: "--s1"}, {k: "strafe", name: "Strafe", c: "--s2"}, {k: "turn", name: "Turn", c: "--s3"},
   {k: "attack", name: "Fire", c: "--s4"}, {k: "use", name: "Use", c: "--s5"}];
 const MEMORY = {map_out: "Level map", slot_out: "Landmarks", crumb_out: "Breadcrumbs", space_out: "Room around me"};
-const TIER_LABEL = {"1": "Tier 1", "2": "Tier 2", "3": "Tier 3", "4": "Tier 4", "5": "Freedoom", "6": "Tier 4 complex"};
+const TIER_LABEL = {"1": "Tier 1", "2": "Tier 2", "3": "Tier 3", "4": "Tier 4", "5": "Freedoom", "6": "Tier 4 complex", "7": "Community maps"};
 const TERM_LABEL = {exit: "Exit", kill: "Kills", damage_dealt: "Damage dealt", subgoal: "Progress hint", key: "Keys", locked_door: "Locked doors",
   door: "Doors", new_cell: "New ground", new_sector: "New areas", pickup_weapon: "Weapon pickups", pickup_ammo: "Ammo pickups",
   pickup_health: "Health pickups", death: "Death", damage_taken: "Damage taken", ammo_used: "Ammo used", living: "Time"};
@@ -197,6 +197,7 @@ function stackedBars(el, rows) {
 
 async function draw() {
   const p = await (await fetch("progress.json?" + Date.now())).json();
+  RUN = new URLSearchParams(location.search).get("run") || p.run || "main21";
   const train = (p.training || []).filter(r => r.run === RUN);
   const spec = (p.spec_scores || []).filter(r => r.snapshot.startsWith(RUN + "/"))
     .map(r => ({...r, update: +r.snapshot.split("_u")[1]})).sort((a, b) => a.update - b.update);
@@ -219,6 +220,7 @@ async function draw() {
     ["Tier 4 practice exits", pct(last.tier4_exit), "rolling 100 games"],
     ["Complex tier 4 exits", pct(last.complex_exit), last.complex_keys != null ? `${fmt(last.complex_keys, 1)} keys, ${pct(last.complex_died)} die` : ""],
     ["Lifts, switches, teleporters", pct(mechRate), "exit rate on those practice levels"],
+    ["Held-out community maps", lastSpec && lastSpec.packs_exit != null ? pct(lastSpec.packs_exit) : "n/a", lastSpec && lastSpec.packs_areas != null ? `exits; ${fmt(lastSpec.packs_areas, 1)} areas, ${pct(lastSpec.packs_died)} die` : "spec test exit rate"],
     ["KL (last 20 lines)", klMean == null ? "n/a" : klMean.toFixed(4), `<span class="status ${klClass}">${klWord}</span>`],
   ];
   document.getElementById("tiles").innerHTML = tiles.map(t => `<div class="tile"><div class="k">${t[0]}</div><div class="v">${t[1]}</div><div class="k">${t[2]}</div></div>`).join("");
@@ -250,13 +252,13 @@ async function draw() {
   if (dl.tiers) {
     legend("lg-ends", ENDS, true);
     document.getElementById("ends-sub").textContent = `Last 100 games of each tier, update ${dl.update}`;
-    stackedBars(document.getElementById("c-ends"), ["1", "2", "3", "4", "6", "5"].filter(t => dl.tiers[t]).map(t => ({label: TIER_LABEL[t], s: dl.tiers[t]})));
+    stackedBars(document.getElementById("c-ends"), ["1", "2", "3", "4", "6", "5", "7"].filter(t => dl.tiers[t]).map(t => ({label: TIER_LABEL[t], s: dl.tiers[t]})));
     const trunk = dl.branch_scale.trunk || 1;
     const mem = Object.entries(MEMORY).filter(([k]) => k in dl.branch_scale).map(([k, name]) => ({name, v: dl.branch_scale[k] / trunk}));
     const vmax = Math.max(0.5, ...mem.map(m => m.v));
     document.getElementById("c-mem").innerHTML = mem.map(m => `<div class="bar-row"><span>${m.name}</span><div class="bar-track"><span style="width:${(100 * m.v / vmax).toFixed(1)}%;background:${css("--s1")}"></span></div><span class="bar-val">${m.v.toFixed(2)}</span></div>`).join("");
     document.getElementById("mem-sub").textContent = `What each memory adds to the network, relative to the main inputs (update ${dl.update})`;
-    const tiers = ["1", "2", "3", "4", "6", "5"].filter(t => dl.tiers[t]);
+    const tiers = ["1", "2", "3", "4", "6", "5", "7"].filter(t => dl.tiers[t]);
     const terms = Object.keys(TERM_LABEL).filter(k => tiers.some(t => Math.abs((dl.tiers[t].terms || {})[k] || 0) >= 0.05));
     let h = `<table><thead><tr><th>Source</th>${tiers.map(t => `<th class="num">${TIER_LABEL[t]}</th>`).join("")}</tr></thead><tbody>`;
     for (const k of terms) h += `<tr><td>${TERM_LABEL[k]}</td>${tiers.map(t => `<td class="num">${((dl.tiers[t].terms || {})[k] || 0).toFixed(2)}</td>`).join("")}</tr>`;
