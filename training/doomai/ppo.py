@@ -101,6 +101,13 @@ LAYOUT = {
 
 
 
+class NullWriter:
+    """Stands in for SummaryWriter when TensorBoard is off."""
+
+    def __getattr__(self, name):
+        return lambda *args, **kwargs: None
+
+
 DIAG_EVERY = 10  # updates between rows of runs/<run>/diag.jsonl
 
 
@@ -382,6 +389,7 @@ def main(argv=None) -> None:
     p.add_argument("--use-release", action="store_true", help="long USE cooldown only after pressing at a door; elsewhere just one decision to release (needed for exit switches)")
     p.add_argument("--complex-share", type=float, default=0.0, help="share of tier-4 practice levels built as the complex variant (logged as tier6 / t4c); live-adjustable via complex_share in tier_weights.json")
     p.add_argument("--eval-freedoom", action="store_true", help="background validation also plays held-out Freedoom 2 MAP29, MAP30 and MAP32")
+    p.add_argument("--no-tensorboard", action="store_true", help="write no TensorBoard files (the dashboard uses diag.jsonl)")
     p.add_argument("--no-cuda-graphs", action="store_true", help="run rollout decisions in eager mode (same results, slower)")
     args = p.parse_args(argv)
     if args.rollout % args.chunk:
@@ -396,11 +404,14 @@ def main(argv=None) -> None:
     run_dir = REPO / "runs" / args.run
     run_dir.mkdir(parents=True, exist_ok=True)
     (run_dir / "args.json").write_text(json.dumps(vars(args), indent=2))
-    from torch.utils.tensorboard import SummaryWriter
+    if args.no_tensorboard:
+        writer = NullWriter()  # the dashboard reads diag.jsonl and the log instead
+    else:
+        from torch.utils.tensorboard import SummaryWriter
 
-    writer = SummaryWriter(str(run_dir / "tb"))
-    writer.add_custom_scalars(LAYOUT)
-    writer.add_text("guide", GUIDE, 0)
+        writer = SummaryWriter(str(run_dir / "tb"))
+        writer.add_custom_scalars(LAYOUT)
+        writer.add_text("guide", GUIDE, 0)
 
     net = DoomNet(slots=args.slots, crumbs=args.crumbs, mapping=args.map, weapon=args.weapon, space=args.space).to(device)
     (run_dir / "config.json").write_text(json.dumps({"slots": args.slots, "hidden": net.hidden, "fire_mask": args.fire_mask, "entity_range": args.entity_range, "crumbs": args.crumbs, "map": args.map, "weapon": args.weapon, "space": args.space, "use_release": args.use_release, "aim_mask": args.aim_mask}))

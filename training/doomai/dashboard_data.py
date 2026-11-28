@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import math
 import re
 import subprocess
 from pathlib import Path
@@ -40,6 +41,42 @@ def shipped() -> list[dict]:
     return rows
 
 
+HEAD_MAX = {"move": math.log(3), "strafe": math.log(3), "turn": math.log(3), "attack": math.log(2), "use": math.log(2), "weapon": math.log(2)}
+TIER_KEYS = ("exit", "dead", "timeout", "pad_exit_rate", "switch_exit_rate", "mechanics_exit_rate", "dead_dry", "dead_fist", "dead_no_key",
+             "kills", "level_enemies", "min_health", "sectors", "keys")
+
+
+def diagnostics(run: str, max_rows: int = 400) -> tuple[list[dict], dict]:
+    """Rows for the dashboard from runs/<run>/diag.jsonl (one every 10 updates; thinned to max_rows),
+    kept only from the last resume onward per update, plus the newest row in full."""
+    path = RUNS / run / "diag.jsonl"
+    if not path.exists():
+        return [], {}
+    by_update = {}
+    for line in path.read_text().splitlines():
+        if line.strip():
+            d = json.loads(line)
+            by_update[d["update"]] = d
+    rows_all = [by_update[u] for u in sorted(by_update)]
+    step = max(1, len(rows_all) // max_rows)
+    rows = []
+    for d in rows_all[::step] + ([rows_all[-1]] if rows_all and (len(rows_all) - 1) % step else []):
+        trunk = d["branch_scale"].get("trunk") or 1.0
+        row = {"update": d["update"], "kl": d["ppo"].get("kl"), "clip": d["ppo"].get("clipfrac"), "ev": d.get("ev"), "lr": d.get("lr"),
+               "ent": d["ppo"].get("ent")}
+        row.update({f"rand_{h}": d["head_entropy"][h] / m for h, m in HEAD_MAX.items() if h in d["head_entropy"]})
+        row.update({f"mem_{k}": v / trunk for k, v in d["branch_scale"].items() if k != "trunk"})
+        for t, s in d["tiers"].items():
+            row.update({f"t{t}_{k}": s.get(k) for k in TIER_KEYS})
+        rows.append(row)
+    latest = rows_all[-1] if rows_all else {}
+    if latest:
+        latest = {"update": latest["update"], "tiers": {t: {k: s.get(k) for k in TIER_KEYS + ("terms", "games")} for t, s in latest["tiers"].items()},
+                  "action_share": latest["action_share"], "grad_norm": latest["grad_norm"],
+                  "branch_scale": latest["branch_scale"], "head_entropy": latest["head_entropy"]}
+    return rows, latest
+
+
 def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("--run", required=True, help="the run now training")
@@ -64,6 +101,8 @@ def main() -> None:
             **{f"tier{k}_pts": t[str(k)]["points"] for k in (1, 2, 3, 4)},
             **{f"tier{k}_exit": t[str(k)]["exit_rate"] for k in (1, 2, 3, 4)},
             **{f"tier{k}_died": t[str(k)]["died"] for k in (1, 2, 3, 4)},
+            "mech_exit": t.get("7", {}).get("exit_rate"), "mech_died": t.get("7", {}).get("died"),
+            "freedoom_exit": t["9"].get("exit_rate"),
             "complex_pts": t.get("8", {}).get("points"), "complex_exit": t.get("8", {}).get("exit_rate"),
             "complex_died": t.get("8", {}).get("died"), "complex_keys": t.get("8", {}).get("keys"),
             "freedoom_areas": t["9"]["areas"], "freedoom_died": t["9"]["died"],
@@ -76,7 +115,7 @@ def main() -> None:
         latest = max((RUNS / "spec").glob("*.json"), key=trained)
         d = json.loads(latest.read_text())
         write("spec_latest_maps.csv", [{
-            "snapshot": d["snapshot"], "map": m["map"], "tier": "Freedoom" if m["tier"] == 9 else "Tier 4 complex" if m["tier"] == 8 else f"Tier {m['tier']}",
+            "snapshot": d["snapshot"], "map": m["map"], "tier": "Freedoom" if m["tier"] == 9 else "Tier 4 complex" if m["tier"] == 8 else "Tier 3 lifts, switches, teleporters" if m["tier"] == 7 else f"Tier {m['tier']}",
             "result": "Exit" if m["exit"] else "Died" if m["dead"] else "Out of time", "points": round(m["points"]["total"], 1),
             "kills": m["kills"], "keys": m["keys"], "doors": m["doors"] + m["locked"], "areas": m["areas"],
             "seconds": round(m["tics"] / 35), "worst_act_ms": m["worst_act_ms"],
@@ -122,6 +161,7 @@ def main() -> None:
         best.append({"map": b["map"], "best_score": b["score"], "result": "Exit" if s["exit"] else "Died" if s["dead"] else "Out of time",
                      "snapshot": b["snapshot"], "stored_at": b["stored_at"].replace("T", " ")[:16], "kills": s["kills"], "keys": s["keys"]})
     write("best_attempts.csv", best)
+    diag_rows, diag_latest = diagnostics(args.run)
     progress = {name: list(csv.DictReader(open(OUT / f"{name}.csv"))) if (OUT / f"{name}.csv").stat().st_size else []
                 for name in ("spec_scores", "spec_latest_maps", "validation", "training", "best_attempts", "shipped")}
     for rows in progress.values():
@@ -136,6 +176,8 @@ def main() -> None:
                         row[k] = float(v) if any(c in v for c in ".e") else int(v)
                     except ValueError:
                         pass
+    progress["diag"] = diag_rows
+    progress["diag_latest"] = diag_latest
     (OUT / "progress.json").write_text(json.dumps(progress))
     print(f"spec {len(spec)}, validation {len(val)}, training {len(train)}, best {len(best)}, shipped {len(ships)}")
 
