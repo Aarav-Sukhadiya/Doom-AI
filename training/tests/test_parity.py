@@ -317,3 +317,15 @@ def test_space_handover_and_features():
     assert f.shape == (SPACE_FEATURES,)
     assert abs(f[0] - 0.05) < 1e-6 and abs(f[-1] - 0.05) < 1e-6
     assert abs(f[2] - 0.3) < 1e-6 and f[4] == 1.0
+
+
+def test_use_cooldown_long_only_at_doors():
+    from doomobs import USE_COOLDOWN, next_use_cooldown
+
+    rays = np.zeros((2, 7, 64), np.float32)
+    rays[:, 0] = 1.0
+    rays[0, 0, 0], rays[0, 1 + 2, 0] = 0.05, 1.0  # a door just ahead
+    pressed = np.array([True, True])
+    assert list(next_use_cooldown(np.zeros(2), pressed, rays, True)) == [USE_COOLDOWN, 1]
+    assert list(next_use_cooldown(np.zeros(2), pressed, rays, False)) == [USE_COOLDOWN, USE_COOLDOWN]
+    assert list(next_use_cooldown(np.array([1, 5]), np.array([False, False]), rays, True)) == [0, 4]

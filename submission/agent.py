@@ -8,7 +8,8 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from doomnet import USE_COOLDOWN, DoomNet, decode_action, observe, sample, to_tensors
+from doomnet import DoomNet, decode_action, observe, sample, to_tensors
+from doomobs import next_use_cooldown
 from landmarks import LandmarkTracker
 
 SUBMISSION_DIR = Path(__file__).resolve().parent
@@ -24,6 +25,7 @@ class DoomAgent:
         config = json.loads(config_path.read_text()) if config_path.exists() else {}
         self.greedy = bool(config.get("greedy", False))
         self.fire_mask = bool(config.get("fire_mask", False))
+        self.use_release = bool(config.get("use_release", False))
         self.net = DoomNet(hidden=int(config.get("hidden", 256)), slots=bool(config.get("slots", False)),
                            crumbs=bool(config.get("crumbs", False)), mapping=bool(config.get("map", False)),
                            weapon=bool(config.get("weapon", False)), space=bool(config.get("space", False)))
@@ -47,6 +49,7 @@ class DoomAgent:
     def act(self, observation: dict) -> np.ndarray:
         try:
             arrays = observe(observation, self.tracker, None if self.first else self.prev_action)
+            rays = arrays["rays"]
             if not self.fire_mask:
                 arrays.pop("attack_ok", None)
             x = to_tensors({k: v[None] for k, v in arrays.items()}, self.device)
@@ -56,8 +59,9 @@ class DoomAgent:
             choice = sample(logits, greedy=self.greedy).cpu().numpy()
             action = decode_action(choice)[0]
         except Exception:
-            action = NOOP.copy()
+            action, rays = NOOP.copy(), None
         self.first = False
-        self.use_cooldown = USE_COOLDOWN if action[7] else max(0, self.use_cooldown - 1)
+        release_only = self.use_release and rays is not None
+        self.use_cooldown = int(next_use_cooldown(self.use_cooldown, action[7], rays if release_only else None, release_only))
         self.prev_action = action.astype(np.float32)
         return action

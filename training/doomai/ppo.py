@@ -35,7 +35,7 @@ sys.path.insert(0, str(REPO / "submission"))
 
 from doomnet import USE_COOLDOWN, DoomNet, decode_action, log_prob_entropy, sample, stack, to_tensors  # noqa: E402
 from doomnet import split_logits  # noqa: E402
-from doomobs import HEADS  # noqa: E402
+from doomobs import HEADS, next_use_cooldown  # noqa: E402
 
 from doomai.worker import worker_main  # noqa: E402
 
@@ -116,6 +116,10 @@ def tier_summary(hist: list) -> dict:
         sub = [s for s in hist if s[end]]
         if sub:
             out[f"{end}_at"] = float(np.mean([s["steps"] / max(1.0, s.get("cap", s["steps"])) for s in sub]))
+    for kind, flag in (("switch", 1.0), ("pad", 0.0)):
+        sub = [s for s in hist if s.get("switch_exit") == flag]
+        if sub:
+            out[f"{kind}_exit_rate"] = float(np.mean([s["exit"] for s in sub]))
     dead = [s for s in hist if s["dead"]]
     if dead:
         out["dead_dry"] = float(np.mean([s.get("end_ammo", 1) <= 0 for s in dead]))
@@ -371,6 +375,7 @@ def main(argv=None) -> None:
     p.add_argument("--hard-share", type=float, default=0.0, help="share of practice levels generated at full difficulty")
     p.add_argument("--fire-mask", action="store_true", help="block ATTACK when no enemy is in view (action mask from observation fields)")
     p.add_argument("--freedoom-share", type=float, default=0.0, help="share of practice episodes on real Freedoom 2 levels MAP01-MAP20 (logged as tier5)")
+    p.add_argument("--use-release", action="store_true", help="long USE cooldown only after pressing at a door; elsewhere just one decision to release (needed for exit switches)")
     p.add_argument("--complex-share", type=float, default=0.0, help="share of tier-4 practice levels built as the complex variant (logged as tier6 / t4c); live-adjustable via complex_share in tier_weights.json")
     p.add_argument("--eval-freedoom", action="store_true", help="background validation also plays held-out Freedoom 2 MAP29, MAP30 and MAP32")
     p.add_argument("--no-cuda-graphs", action="store_true", help="run rollout decisions in eager mode (same results, slower)")
@@ -394,7 +399,7 @@ def main(argv=None) -> None:
     writer.add_text("guide", GUIDE, 0)
 
     net = DoomNet(slots=args.slots, crumbs=args.crumbs, mapping=args.map, weapon=args.weapon, space=args.space).to(device)
-    (run_dir / "config.json").write_text(json.dumps({"slots": args.slots, "hidden": net.hidden, "fire_mask": args.fire_mask, "entity_range": args.entity_range, "crumbs": args.crumbs, "map": args.map, "weapon": args.weapon, "space": args.space}))
+    (run_dir / "config.json").write_text(json.dumps({"slots": args.slots, "hidden": net.hidden, "fire_mask": args.fire_mask, "entity_range": args.entity_range, "crumbs": args.crumbs, "map": args.map, "weapon": args.weapon, "space": args.space, "use_release": args.use_release}))
 
     def batch(observations: list) -> dict:
         arrays = stack(observations)
@@ -529,7 +534,8 @@ def main(argv=None) -> None:
             rew_np[t, lo:hi] = rewards
             done_np[t, lo:hi] = dones
             actions = sent[w]
-            cd[lo:hi] = np.where(dones > 0, 0, np.where(actions[:, 7] == 1, USE_COOLDOWN, np.maximum(cd[lo:hi] - 1, 0)))
+            rays = np.stack([o["rays"] for o in cur_obs[w]]) if args.use_release else None
+            cd[lo:hi] = np.where(dones > 0, 0, next_use_cooldown(cd[lo:hi], actions[:, 7] == 1, rays, args.use_release))
             prev[lo:hi] = actions.astype(np.float32) * (1.0 - dones)[:, None]
             if dones.any():
                 h_state[lo:hi] *= torch.from_numpy(1.0 - dones).to(device).unsqueeze(-1)

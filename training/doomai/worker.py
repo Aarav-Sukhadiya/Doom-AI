@@ -86,7 +86,7 @@ def worker_main(remote, worker_id: int, envs_per_worker: int, difficulty, weight
         g = level.grid
         env.meta = {"difficulty": round(d, 2), "level_enemies": float(sum(g.count(c) for c in "zsidckl")), "level_hard": float(sum(g.count(c) for c in "ckl")),
                     "level_health": float(sum(g.count(c) for c in "hm")), "level_ammo": float(sum(g.count(c) for c in "ae")), "level_doors": float(g.count("D")),
-                    "level_steps": float(level.shortest_steps)}
+                    "level_steps": float(level.shortest_steps), "switch_exit": float(level.exit_kind == "switch")}
         return env, COMPLEX_TIER if rich else tier
 
     pending = [builder.submit(build, i) for i in range(envs_per_worker)]

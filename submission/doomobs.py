@@ -28,6 +28,27 @@ HEAD_SIZES = [n for _, n in HEADS]
 USE_HEAD = 4
 WEAPON_HEAD = 5
 USE_COOLDOWN = 8
+DOOR_NEAR = 0.2  # ray distance (x1024 units) within which a door counts as "in front"
+DOOR_RAYS = np.r_[61:64, 0:4]  # straight ahead +-17 degrees
+
+
+def door_ahead(rays: np.ndarray) -> np.ndarray:
+    """From preprocessed rays (..., 7, 64): is a door or locked door close in front? Pressing USE there
+    starts it moving, and a second press would reverse it, so only then is the long cooldown needed."""
+    near = rays[..., 0, DOOR_RAYS] < DOOR_NEAR
+    door = (rays[..., 1 + 2, DOOR_RAYS] > 0.5) | (rays[..., 1 + 3, DOOR_RAYS] > 0.5)
+    return (near & door).any(-1)
+
+
+def next_use_cooldown(cooldown, pressed, rays, release_only: bool):
+    """USE mask state after a decision. USE fires only on a fresh press, so after any press it must be
+    released for one decision. With release_only the long cooldown applies only to presses made at a
+    door; elsewhere (a switch, a wall) the agent may press again after one decision."""
+    cooldown, pressed = np.asarray(cooldown), np.asarray(pressed).astype(bool)
+    long = np.full(pressed.shape, USE_COOLDOWN)
+    if release_only:
+        long = np.where(door_ahead(rays), USE_COOLDOWN, 1)
+    return np.where(pressed, long, np.maximum(cooldown - 1, 0))
 ATTACK_HEAD = 3
 ENEMY_TYPE_IDS = (1, 2, 3)
 

@@ -26,13 +26,13 @@ def pct(v) -> str:
 
 def outcomes(rows: list[dict], keep: int) -> None:
     print("\nHow practice games end (last 100 games per tier, at each logged update)")
-    print(f"{'tier':12s} {'update':>6s}  exit  dead  time | died: dry  fist nokey at  | timeout: keys idle | kills/enemies  hp_min  dry_steps")
+    print(f"{'tier':12s} {'update':>6s}  exit  dead  time | pad  switch | died: dry  fist nokey at  | timeout: keys idle | kills/enemies  hp_min  dry_steps")
     for t in TIER:
         for d in rows[-keep:]:
             s = d["tiers"].get(t)
             if not s:
                 continue
-            print(f"{TIER[t]:12s} {d['update']:6d}  {pct(s['exit'])} {pct(s['dead'])} {pct(s['timeout'])} |      {pct(s.get('dead_dry'))} {pct(s.get('dead_fist'))} {pct(s.get('dead_no_key'))} {pct(s.get('dead_at'))} |"
+            print(f"{TIER[t]:12s} {d['update']:6d}  {pct(s['exit'])} {pct(s['dead'])} {pct(s['timeout'])} | {pct(s.get('pad_exit_rate'))} {pct(s.get('switch_exit_rate'))}  |      {pct(s.get('dead_dry'))} {pct(s.get('dead_fist'))} {pct(s.get('dead_no_key'))} {pct(s.get('dead_at'))} |"
                   f"    {s.get('timeout_keys', 0):4.1f} {s.get('timeout_since_progress', 0):4.0f} |   {s['kills']:4.1f}/{s.get('level_enemies', 0):4.1f}     {s.get('min_health', 0):5.0f}  {s.get('dry_steps', 0):6.0f}")
 
 
