@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 
 from doom_env import make_env
 from doomai.envs.shaped import ShapedDoomEnv
@@ -73,7 +74,7 @@ def test_death_penalty_scales_with_time_left(tmp_path):
             break
     env.close()
     assert term and info["episode_stats"]["dead"] == 1.0
-    assert -5.0 <= info["reward_terms"]["death"] < -2.0
+    assert -12.0 <= info["reward_terms"]["death"] < -2.0
 
 
 def test_observations_match_official_env(tmp_path):
@@ -261,3 +262,40 @@ def test_pickups_pay_more_when_running_low():
     assert need(30.0, HEALTH_LOW) == 0.5
     got = need([0.0, 8.0, 2.0, 100.0], AMMO_LOW)
     assert list(got) == [1.0, 0.0, 0.5, 0.0]
+
+
+def test_exit_hint_points_to_the_exit_on_a_real_map():
+    import vizdoom
+    from pathlib import Path
+
+    from doomai.envs.exithint import ExitHint
+
+    wad = str(Path(vizdoom.__file__).parent / "freedoom2.wad")
+    hint = ExitHint(wad, "MAP02")
+    assert hint.reachable > 0.9
+    exit_sector = int(np.argmin(hint.dist))
+    x, y = hint.ways[exit_sector][np.argmin(hint.ways[exit_sector][:, 2]), :2]
+    assert hint.potential(exit_sector, x, y) == pytest.approx(0.0, abs=1.0)
+    far = int(np.nanargmax(np.where(np.isfinite(hint.dist), hint.dist, np.nan)))
+    assert hint.potential(far, *hint.centre[far]) < -1000
+
+
+def test_exit_hint_reward_only_when_asked(tmp_path):
+    import vizdoom
+    from pathlib import Path
+
+    wad = str(Path(vizdoom.__file__).parent / "freedoom2.wad")
+    off = ShapedDoomEnv(wad, "MAP02", episode_ticks=200)
+    on = ShapedDoomEnv(wad, "MAP02", episode_ticks=200, reward={"exit_hint": 0.05})
+    seen = {}
+    for name, env in (("off", off), ("on", on)):
+        env.reset(seed=0)
+        total = 0.0
+        for _ in range(40):
+            _, _, term, trunc, info = env.step(np.array([1, 0, 0, 0, 0, 0, 0, 0, 0], np.int8))
+            total += abs(info["reward_terms"].get("exit_hint", 0.0))
+            if term or trunc:
+                break
+        seen[name] = total
+        env.close()
+    assert seen["off"] == 0.0 and seen["on"] > 0.0

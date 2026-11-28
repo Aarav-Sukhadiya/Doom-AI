@@ -393,6 +393,7 @@ def main(argv=None) -> None:
     p.add_argument("--freedoom-share", type=float, default=0.0, help="share of practice episodes on real Freedoom 2 levels MAP01-MAP20 (logged as tier5)")
     p.add_argument("--mechanics-share", type=float, default=0.0, help="share of tier 2-4 practice levels with lifts, remote switches and gates, and teleporters")
     p.add_argument("--tier4-ammo", type=int, default=0, help="extra ammo pickups added to every tier-4 practice level (test levels unchanged)")
+    p.add_argument("--exit-hint", type=float, default=0.0, help="real maps: reward per 64 units closer to an exit along the map (training only)")
     p.add_argument("--packs", action="store_true", help="also practise on the community map packs in doomai.realmaps (counts toward --freedoom-share, logged as tier7)")
     p.add_argument("--real-skill-p", type=float, nargs=3, default=None, help="chance of skill 1, 2 and 3 on real maps in practice (default 0.1 0.2 0.7)")
     p.add_argument("--freedoom-ticks", type=int, default=4200, help="tick cap for practice games on real Freedoom maps")
@@ -467,7 +468,7 @@ def main(argv=None) -> None:
     for stale in Path(map_dir).glob("*.wad"):
         stale.unlink(missing_ok=True)
     workers = Workers(args.workers, args.envs_per_worker, difficulty, weights, args.seed * 1000, map_dir,
-                      reward={"subgoal": args.subgoal}, hard_share=args.hard_share, freedoom_share=args.freedoom_share,
+                      reward={"subgoal": args.subgoal, "exit_hint": args.exit_hint}, hard_share=args.hard_share, freedoom_share=args.freedoom_share,
                       entity_range=args.entity_range, mapping=args.map, complex_share=complex_share,
                       practice={"mechanics_share": args.mechanics_share, "tier4_ammo": args.tier4_ammo, "freedoom_ticks": args.freedoom_ticks,
                                 "packs": args.packs, "real_skill_p": args.real_skill_p})

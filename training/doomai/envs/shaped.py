@@ -8,6 +8,8 @@ allow for training-time shaping. Per-term rewards are returned in info["reward_t
 from __future__ import annotations
 
 
+import struct
+
 import numpy as np
 import vizdoom as vd
 
@@ -26,9 +28,9 @@ REWARD = {
     "new_cell_decay": 0.998,
     "kill": 1.0,
     "damage_dealt": 0.005,
-    "damage_taken": -0.01,
+    "damage_taken": -0.03,  # was -0.01: losing all 100 health cost less than one kill paid
     "death": -2.0,
-    "death_early": -3.0,
+    "death_early": -10.0,  # was -3: a quick violent death still paid +11.6 a game on real maps
     "ammo_used": -0.02,
     # At most 0.009 per HP even at zero health (x3 need boost), below the 0.01 per HP that damage costs,
     # so taking damage and then healing never pays.
@@ -44,6 +46,7 @@ REWARD = {
     "living": -0.001,
     "subgoal": 0.0,
     "subgoal_exit_boost": 2.0,
+    "exit_hint": 0.0,  # real maps: reward per 64 units closer to an exit along the map (doomai.envs.exithint)
     "new_cell_exit_boost": 3.0,
 }
 
@@ -117,6 +120,20 @@ class ShapedDoomEnv(DoomEnv):
             from doomai.envs.subgoals import Subgoals
 
             self._subgoals = Subgoals(subgoal_grid)
+        self._hint = None
+        if not subgoal_grid and self.reward_cfg["exit_hint"] > 0:
+            from doomai.envs.exithint import ExitHint
+
+            try:
+                self._hint = ExitHint(self.wad, self.map_name)
+            except (ValueError, KeyError, IndexError, struct.error):
+                self._hint = None
+        self._hint_phi = None
+
+    def _hint_potential(self, st) -> float | None:
+        if self._hint is None:
+            return None
+        return self._hint.potential(self._locator.locate(st["x"], st["y"]), st["x"], st["y"])
 
     def _opened_locks(self) -> set[int]:
         opened = {int(lock) for lock in self._door[self._opened] if lock > 0}
@@ -168,6 +185,7 @@ class ShapedDoomEnv(DoomEnv):
         self.episode_terms = {}
         self.episode_steps = 0
         self._phi = self._potential(st, obs["vitals"])
+        self._hint_phi = self._hint_potential(st)
         self._stage = (self._subgoals.stage(obs["vitals"], self._opened_locks()) if self._subgoals is not None and self._subgoals.stages else -1)
         return obs, info
 
@@ -299,6 +317,11 @@ class ShapedDoomEnv(DoomEnv):
                 self._phi = phi
                 self._stage = stage
 
+        if self._hint is not None and not st["finished"]:
+            phi = self._hint_potential(st)
+            if phi is not None and self._hint_phi is not None:
+                terms["exit_hint"] = float(np.clip(cfg["exit_hint"] * (phi - self._hint_phi) / CELL, -1.0, 1.0))
+            self._hint_phi = phi
         left = max(0.0, 1.0 - st["tic"] / max(1, st["episode_ticks"]))
         if info["exit_reached"]:
             terms["exit"] = cfg["exit"] + cfg["exit_health_bonus"] * max(0.0, st["health"]) / 100.0 + cfg["exit_time_bonus"] * left

@@ -121,7 +121,7 @@ const MEMORY = {map_out: "Level map", slot_out: "Landmarks", crumb_out: "Breadcr
 const TIER_LABEL = {"1": "Tier 1", "2": "Tier 2", "3": "Tier 3", "4": "Tier 4", "5": "Freedoom", "6": "Tier 4 complex", "7": "Community maps"};
 const TERM_LABEL = {exit: "Exit", kill: "Kills", damage_dealt: "Damage dealt", subgoal: "Progress hint", key: "Keys", locked_door: "Locked doors",
   door: "Doors", new_cell: "New ground", new_sector: "New areas", pickup_weapon: "Weapon pickups", pickup_ammo: "Ammo pickups",
-  pickup_health: "Health pickups", death: "Death", damage_taken: "Damage taken", ammo_used: "Ammo used", living: "Time"};
+  pickup_health: "Health pickups", exit_hint: "Exit hint (real maps)", death: "Death", damage_taken: "Damage taken", ammo_used: "Ammo used", living: "Time"};
 const css = n => getComputedStyle(document.querySelector(".viz-root")).getPropertyValue(n).trim();
 const fmt = (v, d = 2) => v == null ? "n/a" : (+v).toFixed(d);
 const pct = v => v == null ? "n/a" : Math.round(v * 100) + "%";
