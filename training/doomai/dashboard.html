@@ -95,10 +95,16 @@ function smooth(rows, key, k = 4) {
 function lineChart(el, xs, series, opt) {
   const W = 560, H = 230, m = {l: 44, r: 12, t: 10, b: 28};
   const iw = W - m.l - m.r, ih = H - m.t - m.b;
-  const x0 = Math.min(...xs), x1 = Math.max(...xs, x0 + 1);
+  const ux = [...new Set(xs)].sort((a, b) => a - b);
+  let x0 = Math.min(...xs), x1 = Math.max(...xs);
+  if (x1 === x0) { x0 -= 100; x1 += 100; }
+  else if (opt.dots) { const pad = (x1 - x0) * 0.05; x0 -= pad; x1 += pad; }
+  const xticks = !opt.dots ? [0, 1, 2, 3, 4].map(i => x0 + (x1 - x0) * i / 4)
+    : ux.length <= 8 ? ux : [...new Set([0, 1, 2, 3, 4].map(i => ux[Math.round(i * (ux.length - 1) / 4)]))];
   const all = series.flatMap(s => s.ys).filter(v => v != null).concat(opt.extra || []);
   let y0 = opt.y0 ?? Math.min(...all), y1 = opt.y1 ?? Math.max(...all);
-  if (y1 - y0 < 1e-9) { y1 = y0 + 1; }
+  if (y1 - y0 < 1e-9) { y0 -= 1; y1 += 1; }
+  if (opt.y0 == null) { const pad = (y1 - y0) * 0.08; y0 -= pad; y1 += pad; }
   const X = v => m.l + (v - x0) / (x1 - x0) * iw, Y = v => m.t + ih - (v - y0) / (y1 - y0) * ih;
   let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${opt.label}">`;
   if (opt.band) s += `<rect x="${m.l}" width="${iw}" y="${Y(Math.min(opt.band[1], y1))}" height="${Math.max(0, Y(opt.band[0]) - Y(Math.min(opt.band[1], y1)))}" fill="${css("--band")}"/>`;
@@ -107,9 +113,8 @@ function lineChart(el, xs, series, opt) {
     s += `<line x1="${m.l}" x2="${W - m.r}" y1="${y}" y2="${y}" stroke="${css("--grid")}"/>`;
     s += `<text x="${m.l - 6}" y="${y + 4}" text-anchor="end" font-size="11" fill="${css("--text-secondary")}">${opt.yfmt(v)}</text>`;
   }
-  for (let i = 0; i <= 4; i++) {
-    const v = x0 + (x1 - x0) * i / 4;
-    s += `<text x="${X(v)}" y="${H - 8}" text-anchor="middle" font-size="11" fill="${css("--text-secondary")}">${Math.round(v)}</text>`;
+  for (const v of xticks) {
+    s += `<text x="${X(v)}" y="${H - 8}" text-anchor="middle" font-size="11" fill="${css("--text-secondary")}">${opt.dots ? "u" : ""}${Math.round(v)}</text>`;
   }
   if (opt.ref != null) s += `<line x1="${m.l}" x2="${W - m.r}" y1="${Y(opt.ref)}" y2="${Y(opt.ref)}" stroke="${css("--text-secondary")}" stroke-dasharray="4 4"/>`;
   for (const se of series) {
