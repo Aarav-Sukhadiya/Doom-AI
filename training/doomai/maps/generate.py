@@ -3,6 +3,8 @@
 Rooms are rectangles attached to each other as a tree through 1-cell-wide corridors, so every map has
 branches and dead ends. Tier 1: combat arenas. Tier 2: 3-8 rooms with doors. Tier 3: the exit sits
 behind a locked door whose key is down another branch. Tier 4: two nested locks, ambushes, little ammo.
+Complex tier 4 (training and a separate test row only): 9-15 rooms, two or three locks whose keys may
+sit far back across the map, long corridors with a second door in them, and more enemies.
 
 The breadth-first solver here is training-only scaffolding (map validation and tick budgets); the
 agent never sees it.
@@ -34,6 +36,7 @@ class Room:
     parent: int | None = None
     door: tuple[int, int] | None = None
     depth: int = 0
+    corridor: list = field(default_factory=list)
 
     def cells(self):
         for yy in range(self.y, self.y + self.h):
@@ -51,6 +54,7 @@ class Level:
     exit_kind: str
     locks: list[str] = field(default_factory=list)
     shortest_steps: int = 0
+    complex: bool = False
 
 
 class _Canvas:
@@ -75,11 +79,11 @@ class _Canvas:
 DIRS = {"N": (-1, 0), "S": (1, 0), "W": (0, -1), "E": (0, 1)}
 
 
-def _attach(rng: random.Random, canvas: _Canvas, rooms: list[Room], parent_idx: int, size_range: tuple[int, int]) -> bool:
+def _attach(rng: random.Random, canvas: _Canvas, rooms: list[Room], parent_idx: int, size_range: tuple[int, int], max_corridor: int = 4) -> bool:
     a = rooms[parent_idx]
     for _ in range(40):
         side = rng.choice("NSWE")
-        length = rng.randint(1, 4)
+        length = rng.randint(1, max_corridor)
         w, h = rng.randint(*size_range), rng.randint(*size_range)
         dy, dx = DIRS[side]
         if side in "NS":
@@ -111,6 +115,7 @@ def _attach(rng: random.Random, canvas: _Canvas, rooms: list[Room], parent_idx: 
         for yy, xx in corridor:
             canvas.g[yy][xx] = "."
         new.door = corridor[len(corridor) // 2]
+        new.corridor = corridor
         rooms.append(new)
         return True
     return False
@@ -256,8 +261,9 @@ def _populate(canvas, rooms, rng, n_enemies, pool, n_health, n_ammo, n_armor, sk
             _place(canvas, rooms[rng.randrange(len(rooms))], rng.choice(pool_items), rng)
 
 
-def _build(tier: int, rng: random.Random, difficulty: float):
+def _build(tier: int, rng: random.Random, difficulty: float, complex_: bool = False):
     canvas = _Canvas(72)
+    max_corridor = 6 if complex_ else 4
     if tier == 1:
         size = (6 + int(5 * difficulty), 9 + int(6 * difficulty))
         n_rooms = 1 + (rng.random() < 0.5)
@@ -267,6 +273,9 @@ def _build(tier: int, rng: random.Random, difficulty: float):
     elif tier == 3:
         size = (3, 7)
         n_rooms = rng.randint(4, 5 + int(3 * difficulty))
+    elif complex_:
+        size = (3, 7)
+        n_rooms = rng.randint(9, 11 + int(4 * difficulty))
     else:
         size = (3, 7)
         n_rooms = rng.randint(6, 7 + int(3 * difficulty))
@@ -277,7 +286,7 @@ def _build(tier: int, rng: random.Random, difficulty: float):
     while len(rooms) < n_rooms and tries < 200:
         tries += 1
         parent = rng.randrange(len(rooms))
-        _attach(rng, canvas, rooms, parent, size)
+        _attach(rng, canvas, rooms, parent, size, max_corridor)
 
     player = _place(canvas, rooms[0], "P", rng)
     leaves = [i for i in range(len(rooms)) if not any(r.parent == i for r in rooms)]
@@ -290,7 +299,8 @@ def _build(tier: int, rng: random.Random, difficulty: float):
             if rng.random() < 0.6:
                 canvas.g[r.door[0]][r.door[1]] = "D"
     if tier in (3, 4):
-        colours = rng.sample(list(KEYS), 2 if tier == 4 else 1)
+        n_locks = 1 if tier == 3 else 3 if complex_ and rng.random() < 0.3 + 0.4 * difficulty else 2
+        colours = rng.sample(list(KEYS), n_locks)
         path = _path_to_root(rooms, exit_room)
         lockable = [i for i in path if i != 0]
         lock_rooms = sorted(rng.sample(lockable, min(len(colours), len(lockable))), key=lambda i: rooms[i].depth)
@@ -298,8 +308,9 @@ def _build(tier: int, rng: random.Random, difficulty: float):
         for colour, lock_room in zip(colours, lock_rooms):
             behind = _subtree(rooms, lock_room)
             open_rooms = [i for i in range(len(rooms)) if i not in behind and i not in blocked]
-            if tier == 4 and locks:
-                open_rooms = [i for i in _subtree(rooms, lock_rooms[0]) if i not in behind] or open_rooms
+            nested = tier == 4 and locks and not (complex_ and rng.random() < 0.5)
+            if nested:
+                open_rooms = [i for i in _subtree(rooms, lock_rooms[len(locks) - 1]) if i not in behind] or open_rooms
             if len(open_rooms) > 1:
                 open_rooms = [i for i in open_rooms if i != 0]
             elif not open_rooms or open_rooms == [0]:
@@ -311,8 +322,14 @@ def _build(tier: int, rng: random.Random, difficulty: float):
             locks.append(colour)
             blocked |= behind
         for i, r in enumerate(rooms[1:], 1):
-            if canvas.g[r.door[0]][r.door[1]] == "." and rng.random() < 0.4:
+            if canvas.g[r.door[0]][r.door[1]] == "." and rng.random() < (0.75 if complex_ else 0.4):
                 canvas.g[r.door[0]][r.door[1]] = "D"
+        if complex_:
+            for r in rooms[1:]:
+                if len(r.corridor) >= 4 and rng.random() < 0.6:
+                    yy, xx = r.corridor[0]
+                    if canvas.g[yy][xx] == ".":
+                        canvas.g[yy][xx] = "D"
 
     dist = _distances(canvas, player)
     exit_kind = "switch" if rng.random() < 0.3 else "pad"
@@ -330,6 +347,9 @@ def _build(tier: int, rng: random.Random, difficulty: float):
         _populate(canvas, rooms, rng, rng.randint(0, 1 + int(3 * difficulty)), HITSCAN + MELEE_PROJ, rng.randint(0, 2), rng.randint(0, 2), 0)
     elif tier == 3:
         _populate(canvas, rooms, rng, rng.randint(1, 2 + int(3 * difficulty)), HITSCAN + MELEE_PROJ, rng.randint(1, 2), rng.randint(1, 2), rng.randint(0, 1))
+    elif complex_:
+        pool = HITSCAN + MELEE_PROJ + HARD
+        _populate(canvas, rooms, rng, rng.randint(6, 8 + int(7 * difficulty)), pool, rng.randint(1, 3), rng.randint(1, 2), rng.randint(0, 1))
     else:
         pool = HITSCAN + MELEE_PROJ + HARD
         _populate(canvas, rooms, rng, rng.randint(4, 6 + int(6 * difficulty)), pool, rng.randint(0, 2), rng.randint(0, 1), rng.randint(0, 1))
@@ -378,20 +398,23 @@ def _all_reachable(lines: list[str]) -> bool:
     return len(seen) == open_cells
 
 
-def generate(tier: int, seed: int, difficulty: float = 1.0) -> Level:
-    """A solvable level for `tier` (1-4). `difficulty` in [0, 1] scales size and enemy count."""
+def generate(tier: int, seed: int, difficulty: float = 1.0, complex: bool = False) -> Level:
+    """A solvable level for `tier` (1-4). `difficulty` in [0, 1] scales size and enemy count.
+    `complex` (tier 4 only) builds the larger variant with more doors and up to three locks."""
     if tier not in TIERS:
         raise ValueError(f"tier must be one of {TIERS}")
-    rng = random.Random(f"{tier}-{seed}-{difficulty:.3f}")
+    if complex and tier != 4:
+        raise ValueError("only tier 4 has a complex variant")
+    rng = random.Random(f"{tier}{'c' if complex else ''}-{seed}-{difficulty:.3f}")
     for _ in range(50):
         try:
-            built = _build(tier, rng, difficulty)
+            built = _build(tier, rng, difficulty, complex)
         except IndexError:
             continue
         if built is None:
             continue
         lines, exit_kind, locks = built
-        if sum(ch == "P" for line in lines for ch in line) != 1 or len(locks) != EXPECTED_LOCKS[tier]:
+        if sum(ch == "P" for line in lines for ch in line) != 1 or not (len(locks) == EXPECTED_LOCKS[tier] or complex and len(locks) == 3):
             continue
         if not _all_reachable(lines):
             continue
@@ -399,9 +422,9 @@ def generate(tier: int, seed: int, difficulty: float = 1.0) -> Level:
         if moves is None:
             continue
         steps = moves * 2
-        ticks = int(min(10500, max(TICK_FLOOR[tier], steps * 4 * 5)))
-        lines = _add_weapons(lines, random.Random(f"weapons-{tier}-{seed}-{difficulty:.3f}"))
-        return Level("\n".join(lines), tier, seed, rng.randrange(0, 360, 45), ticks, exit_kind, locks, steps)
+        ticks = int(min(10500, max(6300 if complex else TICK_FLOOR[tier], steps * 4 * 5)))
+        lines = _add_weapons(lines, random.Random(f"weapons-{tier}{'c' if complex else ''}-{seed}-{difficulty:.3f}"))
+        return Level("\n".join(lines), tier, seed, rng.randrange(0, 360, 45), ticks, exit_kind, locks, steps, complex)
     raise RuntimeError(f"could not build a solvable tier {tier} level for seed {seed}")
 
 

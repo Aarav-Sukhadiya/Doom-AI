@@ -99,8 +99,9 @@ LAYOUT = {
 
 
 class Workers:
-    def __init__(self, n: int, per: int, difficulty, weights, seed: int, map_dir: str, reward: dict | None = None, hard_share: float = 0.0, freedoom_share: float = 0.0, entity_range: float = 1.0, mapping: bool = False):
+    def __init__(self, n: int, per: int, difficulty, weights, seed: int, map_dir: str, reward: dict | None = None, hard_share: float = 0.0, freedoom_share: float = 0.0, entity_range: float = 1.0, mapping: bool = False, complex_share=None):
         self.n, self.per = n, per
+        self.complex_share = complex_share
         self.entity_range, self.mapping = entity_range, mapping
         self.reward, self.hard_share, self.freedoom_share = reward, hard_share, freedoom_share
         self.difficulty, self.weights, self.seed, self.map_dir = difficulty, weights, seed, map_dir
@@ -112,7 +113,7 @@ class Workers:
 
     def _start(self, i: int, seed: int) -> None:
         parent, child = self.ctx.Pipe()
-        p = self.ctx.Process(target=worker_main, args=(child, i, self.per, self.difficulty, self.weights, seed, self.map_dir, self.reward, self.hard_share, self.freedoom_share, self.entity_range, self.mapping), daemon=True)
+        p = self.ctx.Process(target=worker_main, args=(child, i, self.per, self.difficulty, self.weights, seed, self.map_dir, self.reward, self.hard_share, self.freedoom_share, self.entity_range, self.mapping, self.complex_share), daemon=True)
         p.start()
         child.close()
         self.remotes[i], self.procs[i] = parent, p
@@ -306,6 +307,7 @@ def main(argv=None) -> None:
     p.add_argument("--hard-share", type=float, default=0.0, help="share of practice levels generated at full difficulty")
     p.add_argument("--fire-mask", action="store_true", help="block ATTACK when no enemy is in view (action mask from observation fields)")
     p.add_argument("--freedoom-share", type=float, default=0.0, help="share of practice episodes on real Freedoom 2 levels MAP01-MAP20 (logged as tier5)")
+    p.add_argument("--complex-share", type=float, default=0.0, help="share of tier-4 practice levels built as the complex variant (logged as tier6 / t4c); live-adjustable via complex_share in tier_weights.json")
     p.add_argument("--eval-freedoom", action="store_true", help="background validation also plays held-out Freedoom 2 MAP21-MAP32")
     p.add_argument("--no-cuda-graphs", action="store_true", help="run rollout decisions in eager mode (same results, slower)")
     args = p.parse_args(argv)
@@ -339,6 +341,7 @@ def main(argv=None) -> None:
     update, total_steps = 0, 0
     difficulty = mp.Array("d", [args.start_difficulty] * TIER_COUNT, lock=False)
     weights = mp.Array("d", [0.0] * TIER_COUNT, lock=False)
+    complex_share = mp.Array("d", [args.complex_share], lock=False)
     tw = args.tier_weights or [1.0] * len(args.tiers)
     for t, w in zip(args.tiers, tw):
         weights[t - 1] = w
@@ -367,7 +370,7 @@ def main(argv=None) -> None:
         stale.unlink(missing_ok=True)
     workers = Workers(args.workers, args.envs_per_worker, difficulty, weights, args.seed * 1000, map_dir,
                       reward={"subgoal": args.subgoal}, hard_share=args.hard_share, freedoom_share=args.freedoom_share,
-                      entity_range=args.entity_range, mapping=args.map)
+                      entity_range=args.entity_range, mapping=args.map, complex_share=complex_share)
     W, P = args.workers, args.envs_per_worker
     B, T, L = W * P, args.rollout, args.chunk
     n_chunks = T // L
@@ -385,7 +388,7 @@ def main(argv=None) -> None:
     rew_np = np.zeros((T, B), np.float32)
     done_np = np.zeros((T, B), np.float32)
 
-    tier_hist = {t: deque(maxlen=100) for t in range(1, TIER_COUNT + 2)}
+    tier_hist = {t: deque(maxlen=100) for t in range(1, TIER_COUNT + 3)}
     recent = deque(maxlen=200)
     skipped, restarts_total = 0, 0
     start = time.time()
@@ -402,7 +405,9 @@ def main(argv=None) -> None:
                 mix = json.loads(mix_file.read_text())
                 for t, w in zip(range(1, TIER_COUNT + 1), mix["weights"]):
                     weights[t - 1] = float(w)
-                print(f"update {update}: practice mix now {list(weights[:])} ({mix.get('reason', '')})", flush=True)
+                if "complex_share" in mix:
+                    complex_share[0] = float(mix["complex_share"])
+                print(f"update {update}: practice mix now {list(weights[:])}, complex tier 4 share {complex_share[0]} ({mix.get('reason', '')})", flush=True)
             except (json.JSONDecodeError, KeyError, OSError, ValueError) as e:
                 print(f"update {update}: ignored tier_weights.json ({e})", flush=True)
         if (run_dir / "STOP").exists():
@@ -584,7 +589,7 @@ def main(argv=None) -> None:
         w.add_scalar("ref/ev_low", 0.5, update)
         w.add_scalar("ppo/return_std", ret_norm.std, update)
         w.add_scalar("health/worker_restarts", restarts_total, update)
-        for tier in range(1, TIER_COUNT + 2):
+        for tier in range(1, TIER_COUNT + 3):
             hist = list(tier_hist[tier])
             if tier <= TIER_COUNT and weights[tier - 1] > 0:
                 w.add_scalar(f"curriculum/difficulty_t{tier}", difficulty[tier - 1], update)
@@ -599,8 +604,9 @@ def main(argv=None) -> None:
         if update % 5 == 0 or update == 1:
             line = " ".join(
                 (f"t{t}:exit={np.mean([s['exit'] for s in tier_hist[t]]):.2f}/d={difficulty[t-1]:.1f}" if t <= TIER_COUNT
-                 else f"freedoom:exit={np.mean([s['exit'] for s in tier_hist[t]]):.2f}/areas={np.mean([s['sectors'] for s in tier_hist[t]]):.0f}")
-                for t in list(args.tiers) + ([TIER_COUNT + 1] if args.freedoom_share > 0 else []) if tier_hist[t]
+                 else f"freedoom:exit={np.mean([s['exit'] for s in tier_hist[t]]):.2f}/areas={np.mean([s['sectors'] for s in tier_hist[t]]):.0f}" if t == TIER_COUNT + 1
+                 else f"t4c:exit={np.mean([s['exit'] for s in tier_hist[t]]):.2f}/keys={np.mean([s['keys'] for s in tier_hist[t]]):.1f}/dead={np.mean([s['dead'] for s in tier_hist[t]]):.2f}")
+                for t in list(args.tiers) + [TIER_COUNT + 1, TIER_COUNT + 2] if tier_hist[t]
             )
             print(
                 f"[{elapsed/60:6.1f} min] update {update} steps {total_steps} {sps:5.0f}/s "

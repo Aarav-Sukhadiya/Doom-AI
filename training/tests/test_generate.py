@@ -57,6 +57,34 @@ def test_scripted_walker_reaches_exit_in_engine(tier, tmp_path):
     assert result["exit_reached"]
 
 
+def test_complex_tier4_is_bigger_and_solvable():
+    plain = [generate(4, s, 1.0) for s in range(40)]
+    rich = [generate(4, s, 1.0, complex=True) for s in range(40)]
+    for level in rich:
+        assert level.complex and solve(level.grid.splitlines()) is not None
+        assert len(level.locks) in (2, 3) and 6300 <= level.episode_ticks <= 10500
+    assert any(len(level.locks) == 3 for level in rich)
+    assert sum(lv.grid.count("D") for lv in rich) > 2 * sum(lv.grid.count("D") for lv in plain)
+    assert generate(4, 7, 1.0).grid != generate(4, 7, 1.0, complex=True).grid
+    with pytest.raises(ValueError):
+        generate(3, 1, complex=True)
+
+
+@pytest.mark.parametrize("seed", [3, 11, 29])
+def test_complex_tier4_loads_and_walker_reaches_exit(seed, tmp_path):
+    level = generate(4, seed, difficulty=1.0, complex=True)
+    path = write_grid_wad(level.grid, tmp_path / "c.wad", player_angle=level.player_angle)
+    info = load_mapinfo(path, "MAP01")
+    assert sorted(v for v in info.door_sectors.values() if v) == sorted(LOCK[c] for c in level.locks)
+    grid = re.sub("[zscidkl]", ".", level.grid)
+    lines = grid.splitlines()
+    env = make_env(str(write_grid_wad(grid, tmp_path / "w.wad")), "MAP01", episode_ticks=20000)
+    env.reset(seed=0)
+    result = walk(env, lines, solve_path(lines))
+    env.close()
+    assert result["exit_reached"]
+
+
 def test_bug_hunt_regressions():
     generate(3, 1661, 0.75)
     assert len(generate(4, 255, 0.0).locks) == 2

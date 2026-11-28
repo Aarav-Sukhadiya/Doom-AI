@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Doom-AI training</title>
+<style>
+.viz-root {
+  color-scheme: light;
+  --surface-0: #f4f4f2; --surface-1: #ffffff; --border: #e2e2de;
+  --text-primary: #191919; --text-secondary: #666666; --grid: #ececea;
+  --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600; --s5: #ee7fac;
+  --band: rgba(0, 138, 23, 0.10); --good: #008a17; --warn: #b26b00; --bad: #c62828;
+}
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) .viz-root {
+    color-scheme: dark;
+    --surface-0: #111111; --surface-1: #191919; --border: #2c2c2c;
+    --text-primary: #efefef; --text-secondary: #9c9c9c; --grid: #262626;
+    --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05; --s5: #e24d8b;
+    --band: rgba(10, 172, 35, 0.14); --good: #0aac23; --warn: #d28e05; --bad: #eb6263;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; font: 14px/1.45 system-ui, sans-serif; }
+.viz-root { background: var(--surface-0); color: var(--text-primary); min-height: 100vh; padding: 24px; }
+header { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 8px; margin-bottom: 18px; }
+h1 { font-size: 20px; margin: 0; font-weight: 600; }
+h2 { font-size: 14px; margin: 0 0 2px; font-weight: 600; }
+.sub { color: var(--text-secondary); font-size: 12.5px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 16px; }
+.tile, .card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }
+.tile .v { font-size: 26px; font-weight: 600; font-variant-numeric: tabular-nums; margin-top: 2px; }
+.tile .k { color: var(--text-secondary); font-size: 12.5px; }
+.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(480px, 1fr)); gap: 16px; margin-bottom: 16px; }
+.legend { display: flex; flex-wrap: wrap; gap: 14px; margin: 6px 0 4px; font-size: 12.5px; color: var(--text-secondary); }
+.legend i { display: inline-block; width: 12px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 5px; }
+.chart { position: relative; }
+svg { display: block; width: 100%; height: auto; overflow: visible; }
+.tip { position: absolute; pointer-events: none; background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px;
+  padding: 7px 10px; font-size: 12px; box-shadow: 0 4px 14px rgba(0,0,0,.18); white-space: nowrap; display: none; z-index: 2; }
+.tip b { font-weight: 600; }
+.tip .row { display: flex; gap: 8px; justify-content: space-between; font-variant-numeric: tabular-nums; }
+.tip i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; }
+table { width: 100%; border-collapse: collapse; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--border); }
+th { color: var(--text-secondary); font-weight: 500; }
+.status { font-weight: 600; }
+.ok { color: var(--good); } .low { color: var(--warn); } .high { color: var(--bad); }
+.note { color: var(--text-secondary); font-size: 12.5px; margin-top: 6px; }
+</style>
+</head>
+<body>
+<div class="viz-root">
+  <header>
+    <div><h1 id="title">Doom-AI training</h1><div class="sub" id="subtitle">loading</div></div>
+    <div class="sub" id="updated"></div>
+  </header>
+  <div class="tiles" id="tiles"></div>
+  <div class="grid2">
+    <div class="card"><h2>Practice exit rate per tier</h2><div class="sub">Rolling last 100 games of each tier, by update</div>
+      <div class="legend" id="lg-train"></div><div class="chart" id="c-train"></div></div>
+    <div class="card"><h2>Policy change per update (KL)</h2><div class="sub">Shaded band 0.005 to 0.03 is where learning moves at a healthy pace</div>
+      <div class="chart" id="c-kl"></div><div class="note" id="kl-note"></div></div>
+  </div>
+  <div class="grid2">
+    <div class="card"><h2>Spec test score per snapshot</h2><div class="sub">25 locked levels per tier, tier-weighted; dashed line is the submitted agent (main20 u4200)</div>
+      <div class="chart" id="c-spec"></div></div>
+    <div class="card"><h2>Spec test exit rate per tier</h2><div class="sub">Same snapshots; complex tier 4 is reported beside the total</div>
+      <div class="legend" id="lg-specx"></div><div class="chart" id="c-specx"></div></div>
+  </div>
+  <div class="card"><h2>Latest spec test, map by map</h2><div class="sub" id="maps-sub"></div><div id="maps"></div></div>
+</div>
+<script>
+const RUN = new URLSearchParams(location.search).get("run") || "main21";
+const SHIPPED_SPEC = 63.58;
+const TIERS = [
+  {key: "tier1_exit", name: "Tier 1 combat", c: "--s1"},
+  {key: "tier2_exit", name: "Tier 2 rooms", c: "--s2"},
+  {key: "tier3_exit", name: "Tier 3 keycard", c: "--s3"},
+  {key: "tier4_exit", name: "Tier 4 gauntlet", c: "--s4"},
+  {key: "complex_exit", name: "Tier 4 complex", c: "--s5"},
+];
+const css = n => getComputedStyle(document.querySelector(".viz-root")).getPropertyValue(n).trim();
+const fmt = (v, d = 2) => v == null ? "n/a" : (+v).toFixed(d);
+const pct = v => v == null ? "n/a" : Math.round(v * 100) + "%";
+
+function smooth(rows, key, k = 4) {
+  return rows.map((r, i) => {
+    const w = rows.slice(Math.max(0, i - k), i + 1).map(x => x[key]).filter(v => v != null);
+    return w.length ? w.reduce((a, b) => a + b, 0) / w.length : null;
+  });
+}
+
+function lineChart(el, xs, series, opt) {
+  const W = 560, H = 230, m = {l: 44, r: 12, t: 10, b: 28};
+  const iw = W - m.l - m.r, ih = H - m.t - m.b;
+  const x0 = Math.min(...xs), x1 = Math.max(...xs, x0 + 1);
+  const all = series.flatMap(s => s.ys).filter(v => v != null).concat(opt.extra || []);
+  let y0 = opt.y0 ?? Math.min(...all), y1 = opt.y1 ?? Math.max(...all);
+  if (y1 - y0 < 1e-9) { y1 = y0 + 1; }
+  const X = v => m.l + (v - x0) / (x1 - x0) * iw, Y = v => m.t + ih - (v - y0) / (y1 - y0) * ih;
+  let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${opt.label}">`;
+  if (opt.band) s += `<rect x="${m.l}" width="${iw}" y="${Y(Math.min(opt.band[1], y1))}" height="${Math.max(0, Y(opt.band[0]) - Y(Math.min(opt.band[1], y1)))}" fill="${css("--band")}"/>`;
+  for (let i = 0; i <= 4; i++) {
+    const v = y0 + (y1 - y0) * i / 4, y = Y(v);
+    s += `<line x1="${m.l}" x2="${W - m.r}" y1="${y}" y2="${y}" stroke="${css("--grid")}"/>`;
+    s += `<text x="${m.l - 6}" y="${y + 4}" text-anchor="end" font-size="11" fill="${css("--text-secondary")}">${opt.yfmt(v)}</text>`;
+  }
+  for (let i = 0; i <= 4; i++) {
+    const v = x0 + (x1 - x0) * i / 4;
+    s += `<text x="${X(v)}" y="${H - 8}" text-anchor="middle" font-size="11" fill="${css("--text-secondary")}">${Math.round(v)}</text>`;
+  }
+  if (opt.ref != null) s += `<line x1="${m.l}" x2="${W - m.r}" y1="${Y(opt.ref)}" y2="${Y(opt.ref)}" stroke="${css("--text-secondary")}" stroke-dasharray="4 4"/>`;
+  for (const se of series) {
+    let d = "", pen = false;
+    xs.forEach((x, i) => { const v = se.ys[i]; if (v == null) { pen = false; return; } d += (pen ? "L" : "M") + X(x).toFixed(1) + " " + Y(v).toFixed(1); pen = true; });
+    s += `<path d="${d}" fill="none" stroke="${css(se.c)}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
+    if (opt.dots) xs.forEach((x, i) => { if (se.ys[i] != null) s += `<circle cx="${X(x)}" cy="${Y(se.ys[i])}" r="4" fill="${css(se.c)}" stroke="${css("--surface-1")}" stroke-width="2"/>`; });
+  }
+  s += `<line class="xh" x1="0" x2="0" y1="${m.t}" y2="${m.t + ih}" stroke="${css("--text-secondary")}" stroke-width="1" visibility="hidden"/>`;
+  s += `<rect x="${m.l}" y="${m.t}" width="${iw}" height="${ih}" fill="transparent"/></svg><div class="tip"></div>`;
+  el.innerHTML = s;
+  const svg = el.querySelector("svg"), tip = el.querySelector(".tip"), xh = el.querySelector(".xh");
+  svg.addEventListener("mousemove", e => {
+    const r = svg.getBoundingClientRect(), px = (e.clientX - r.left) / r.width * W;
+    let best = 0; xs.forEach((x, i) => { if (Math.abs(X(x) - px) < Math.abs(X(xs[best]) - px)) best = i; });
+    xh.setAttribute("x1", X(xs[best])); xh.setAttribute("x2", X(xs[best])); xh.setAttribute("visibility", "visible");
+    tip.innerHTML = `<b>${opt.xname(best)}</b>` + series.map(se => `<div class="row"><span><i style="background:${css(se.c)}"></i>${se.name}</span><span>${opt.yfmt(se.ys[best], true)}</span></div>`).join("");
+    tip.style.display = "block";
+    const left = (X(xs[best]) / W) * r.width;
+    tip.style.left = (left > r.width * 0.6 ? left - tip.offsetWidth - 12 : left + 12) + "px";
+    tip.style.top = "10px";
+  });
+  svg.addEventListener("mouseleave", () => { tip.style.display = "none"; xh.setAttribute("visibility", "hidden"); });
+}
+
+function legend(id, items) {
+  document.getElementById(id).innerHTML = items.map(t => `<span><i style="background:${css(t.c)}"></i>${t.name}</span>`).join("");
+}
+
+async function draw() {
+  const p = await (await fetch("progress.json?" + Date.now())).json();
+  const train = (p.training || []).filter(r => r.run === RUN);
+  const spec = (p.spec_scores || []).filter(r => r.snapshot.startsWith(RUN + "/"))
+    .map(r => ({...r, update: +r.snapshot.split("_u")[1]})).sort((a, b) => a.update - b.update);
+  const last = train[train.length - 1] || {};
+  document.getElementById("title").textContent = `Doom-AI training: ${RUN}`;
+  document.getElementById("subtitle").textContent = last.update ? `update ${last.update}, ${Math.round(last.minutes)} min into this run, ${last.decisions_per_s} decisions/s, randomness ${fmt(last.randomness)}` : "no training lines yet";
+  document.getElementById("updated").textContent = "data refreshed " + new Date().toLocaleTimeString();
+
+  const recentKl = train.slice(-20).map(r => r.kl), klMean = recentKl.length ? recentKl.reduce((a, b) => a + b, 0) / recentKl.length : null;
+  const klClass = klMean == null ? "" : klMean < 0.005 ? "low" : klMean > 0.03 ? "high" : "ok";
+  const klWord = klMean == null ? "" : klMean < 0.005 ? "too small: barely learning" : klMean > 0.03 ? "too large: unstable" : "healthy";
+  const bestSpec = spec.length ? spec.reduce((a, b) => (b.total > a.total ? b : a)) : null;
+  const lastSpec = spec[spec.length - 1];
+  const tiles = [
+    ["Latest spec score", lastSpec ? fmt(lastSpec.total, 1) : "n/a", lastSpec ? `u${lastSpec.update}` : "waiting for first snapshot"],
+    ["Best spec score this run", bestSpec ? fmt(bestSpec.total, 1) : "n/a", bestSpec ? `u${bestSpec.update}, submitted agent ${SHIPPED_SPEC}` : ""],
+    ["Tier 4 practice exits", pct(last.tier4_exit), "rolling 100 games"],
+    ["Complex tier 4 exits", pct(last.complex_exit), last.complex_keys != null ? `${fmt(last.complex_keys, 1)} keys, ${pct(last.complex_died)} die` : ""],
+    ["KL (last 20 lines)", klMean == null ? "n/a" : klMean.toFixed(4), `<span class="status ${klClass}">${klWord}</span>`],
+  ];
+  document.getElementById("tiles").innerHTML = tiles.map(t => `<div class="tile"><div class="k">${t[0]}</div><div class="v">${t[1]}</div><div class="k">${t[2]}</div></div>`).join("");
+
+  if (train.length > 1) {
+    const xs = train.map(r => r.update);
+    legend("lg-train", TIERS);
+    lineChart(document.getElementById("c-train"), xs, TIERS.map(t => ({...t, ys: train.map(r => r[t.key])})),
+      {y0: 0, y1: 1, label: "Practice exit rate per tier", yfmt: (v, tip) => v == null ? "n/a" : Math.round(v * 100) + "%", xname: i => `update ${xs[i]}`});
+    lineChart(document.getElementById("c-kl"), xs, [{name: "KL, smoothed", c: "--s1", ys: smooth(train, "kl")}],
+      {y0: 0, band: [0.005, 0.03], extra: [0.01], label: "KL per update", yfmt: v => v == null ? "n/a" : v.toFixed(4), xname: i => `update ${xs[i]}, clip ${pct(train[i].clip)}`});
+    document.getElementById("kl-note").textContent = "Below the band the policy barely changes between updates; that is what stalled main20 at a learning rate of 5e-5.";
+  }
+  if (spec.length) {
+    const xs = spec.map(r => r.update);
+    lineChart(document.getElementById("c-spec"), xs, [{name: "Spec score", c: "--s1", ys: spec.map(r => r.total)}],
+      {dots: true, ref: SHIPPED_SPEC, extra: [SHIPPED_SPEC], label: "Spec test score", yfmt: v => v == null ? "n/a" : v.toFixed(1), xname: i => `u${xs[i]}, tested ${spec[i].tested_at.slice(11)}`});
+    legend("lg-specx", TIERS);
+    lineChart(document.getElementById("c-specx"), xs, TIERS.map(t => ({...t, ys: spec.map(r => r[t.key])})),
+      {dots: true, y0: 0, y1: 1, label: "Spec exit rate per tier", yfmt: v => v == null ? "n/a" : Math.round(v * 100) + "%", xname: i => `u${xs[i]}`});
+  } else {
+    for (const id of ["c-spec", "c-specx"]) document.getElementById(id).innerHTML = `<div class="note">The first spec test runs once update ${Math.ceil(((last.update || 0) + 1) / 200) * 200} is saved.</div>`;
+  }
+  const maps = (p.spec_latest_maps || []);
+  if (maps.length) {
+    document.getElementById("maps-sub").textContent = `${maps[0].snapshot}: ${maps.length} maps`;
+    const by = {};
+    maps.forEach(m => { (by[m.tier] = by[m.tier] || []).push(m); });
+    let h = `<table><thead><tr><th>Tier</th><th>Exit</th><th>Died</th><th>Out of time</th><th>Mean points</th><th>Mean keys</th><th>Mean kills</th></tr></thead><tbody>`;
+    for (const [tier, ms] of Object.entries(by)) {
+      const n = ms.length, c = r => ms.filter(m => m.result === r).length, mean = k => (ms.reduce((a, m) => a + m[k], 0) / n).toFixed(1);
+      h += `<tr><td>${tier}</td><td>${c("Exit")}/${n}</td><td>${c("Died")}/${n}</td><td>${c("Out of time")}/${n}</td><td>${mean("points")}</td><td>${mean("keys")}</td><td>${mean("kills")}</td></tr>`;
+    }
+    document.getElementById("maps").innerHTML = h + "</tbody></table>";
+  }
+}
+draw();
+setInterval(draw, 60000);
+</script>
+</body>
+</html>

@@ -23,6 +23,7 @@ from landmarks import LandmarkTracker  # noqa: E402
 
 TIER_COUNT = 4
 FREEDOOM_TIER = 5
+COMPLEX_TIER = 6  # stats tag for the complex tier-4 variant
 FREEDOOM_TRAIN_MAPS = 20
 FREEDOOM_TICKS = 4200
 FREEDOOM1_MAPS = [f"E{e}M{m}" for e in range(1, 5) for m in range(1, 10)]
@@ -30,7 +31,7 @@ REAL_MAP_SKILLS = (1, 2, 3)
 REAL_MAP_SKILL_P = (0.1, 0.2, 0.7)
 
 
-def worker_main(remote, worker_id: int, envs_per_worker: int, difficulty, weights, seed: int, map_dir: str, reward_cfg: dict | None = None, hard_share: float = 0.0, freedoom_share: float = 0.0, entity_range: float = 1.0, mapping: bool = False):
+def worker_main(remote, worker_id: int, envs_per_worker: int, difficulty, weights, seed: int, map_dir: str, reward_cfg: dict | None = None, hard_share: float = 0.0, freedoom_share: float = 0.0, entity_range: float = 1.0, mapping: bool = False, complex_share=None):
     from doomai.envs.shaped import ShapedDoomEnv
     from doomai.maps.generate import generate, seeds_for
     from doomai.maps.grid import write_grid_wad
@@ -75,12 +76,13 @@ def worker_main(remote, worker_id: int, envs_per_worker: int, difficulty, weight
             d = 1.0
         else:
             d = float(np.clip(difficulty[tier - 1] + build_rng.normal(0, 0.1), 0.0, 1.0))
-        level = generate(tier, int(build_rng.choice(train_seeds)), difficulty=round(d, 2))
+        rich = tier == 4 and complex_share is not None and build_rng.random() < complex_share[0]
+        level = generate(tier, int(build_rng.choice(train_seeds)), difficulty=round(d, 2), complex=rich)
         counter[0] += 1
         path = Path(map_dir) / f"w{worker_id}_e{i}_{counter[0]}.wad"
         write_grid_wad(level.grid, path, player_angle=level.player_angle)
         env = ShapedDoomEnv(str(path), "MAP01", episode_ticks=level.episode_ticks, reward=reward_cfg, subgoal_grid=level.grid)
-        return env, tier
+        return env, COMPLEX_TIER if rich else tier
 
     pending = [builder.submit(build, i) for i in range(envs_per_worker)]
 

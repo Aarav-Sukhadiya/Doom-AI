@@ -7,8 +7,9 @@ What it copies from the spec:
 - Unseen maps in four tiers (25 each, so a few lucky or unlucky maps move the total little), played in order of difficulty with fixed seeds: tier 1 combat & survival,
   tier 2 multi-room exploration with doors, tier 3 keycards and locked doors, tier 4 everything with
   more enemies and two locks. They come from the locked test split of the level generator, which is
-  never used for training or for choosing which snapshot ships. The held-out Freedoom 2 maps
-  MAP21-32 are reported beside them (not in the total).
+  never used for training or for choosing which snapshot ships. A complex tier-4 row (more rooms and
+  doors, up to three locks) and the held-out Freedoom 2 maps MAP21-32 are reported beside them (not in
+  the total).
 - The submitted DoomAgent class, the official environment at skill 3 and each map's tick cap.
 - The compute rules: 40 ms per decision of the map's tick cap in total, 10 s for the first act(),
   5 s for any other. An agent that breaks one stands still for the rest of the map (the game keeps
@@ -42,7 +43,8 @@ import numpy as np
 REPO = Path(__file__).resolve().parents[2]
 OUT = REPO / "runs" / "spec"
 TIER_WEIGHT = {1: 1, 2: 2, 3: 3, 4: 4}
-TIER_NAME = {1: "Combat & survival", 2: "Multi-room exploration", 3: "Long-horizon progression", 4: "Full gauntlet", 9: "Freedoom MAP21-32"}
+TIER_NAME = {1: "Combat & survival", 2: "Multi-room exploration", 3: "Long-horizon progression", 4: "Full gauntlet", 8: "Complex gauntlet (tier 4 variant)", 9: "Freedoom MAP21-32"}
+COMPLEX = 8  # reported beside the total, like the Freedoom maps
 PER_TIER = 25
 FREEDOOM_MAPS = range(21, 33)
 FREEDOOM_TICKS = 4200
@@ -80,7 +82,7 @@ def play(job) -> dict:
             from doomai.maps.generate import generate
             from doomai.maps.grid import write_grid_wad
 
-            level = generate(tier, seed, difficulty=1.0)
+            level = generate(4 if tier == COMPLEX else tier, seed, difficulty=1.0, complex=tier == COMPLEX)
             wad = str(write_grid_wad(level.grid, Path(tmp) / "m.wad", player_angle=level.player_angle))
             mname, ticks = "MAP01", level.episode_ticks
         env = ShapedDoomEnv(wad, mname, episode_ticks=ticks)
@@ -113,7 +115,7 @@ def play(job) -> dict:
         env.close()
     s = info["episode_stats"]
     opened = env._opened & (env._door >= 0)
-    r = {"tier": tier, "seed": seed, "map": map_name if tier == 9 else f"tier{tier}-{seed}", "ticks": ticks,
+    r = {"tier": tier, "seed": seed, "map": map_name if tier == 9 else f"tier4c-{seed}" if tier == COMPLEX else f"tier{tier}-{seed}", "ticks": ticks,
          "tics": int(s["steps"]) * 4, "exit": bool(s["exit"]), "dead": bool(s["dead"]), "health": float(st["health"]),
          "kills": int(s["kills"]), "keys": int(s["keys"]), "doors": int(np.sum(opened & (env._door == 0))),
          "locked": int(np.sum(opened & (env._door > 0))), "areas": int(s["sectors"]), "pickups": int(s.get("pickups", 0)),
@@ -150,6 +152,7 @@ def run_one(weights: Path, procs: int, per_tier: int = PER_TIER, out_dir: Path =
     from doomai.maps.generate import seeds_for
 
     jobs = [(t, s, str(weights), None) for t in (1, 2, 3, 4) for s in seeds_for("test", per_tier, start=10_000 * t)]
+    jobs += [(COMPLEX, s, str(weights), None) for s in seeds_for("test", PER_TIER, start=40_000)]
     jobs += [(9, 0, str(weights), f"MAP{k:02d}") for k in FREEDOOM_MAPS]
     with mp.get_context("forkserver").Pool(procs) as pool:
         results = pool.map(play, jobs, chunksize=1)

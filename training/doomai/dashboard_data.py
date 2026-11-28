@@ -15,7 +15,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 RUNS = REPO / "runs"
 OUT = RUNS / "dashboard"
-LINE = re.compile(r"\[\s*([\d.]+) min\] update (\d+) steps (\d+)\s+(\d+)/s kl [\d.]+ clip [\d.]+ ent ([\d.]+) ev ([-\d.]+) \| (.*)")
+LINE = re.compile(r"\[\s*([\d.]+) min\] update (\d+) steps (\d+)\s+(\d+)/s kl ([\d.]+) clip ([\d.]+) ent ([\d.]+) ev ([-\d.]+) \| (.*)")
 
 
 def write(name: str, rows: list[dict]) -> None:
@@ -64,6 +64,8 @@ def main() -> None:
             **{f"tier{k}_pts": t[str(k)]["points"] for k in (1, 2, 3, 4)},
             **{f"tier{k}_exit": t[str(k)]["exit_rate"] for k in (1, 2, 3, 4)},
             **{f"tier{k}_died": t[str(k)]["died"] for k in (1, 2, 3, 4)},
+            "complex_pts": t.get("8", {}).get("points"), "complex_exit": t.get("8", {}).get("exit_rate"),
+            "complex_died": t.get("8", {}).get("died"), "complex_keys": t.get("8", {}).get("keys"),
             "freedoom_areas": t["9"]["areas"], "freedoom_died": t["9"]["died"],
             "agent_stopped": s["agent_stopped"], "worst_act_ms": s["worst_act_ms"], "compute_share": s["compute_share"],
             "is_shipped": d["snapshot"] == current,
@@ -74,7 +76,7 @@ def main() -> None:
         latest = max((RUNS / "spec").glob("*.json"), key=trained)
         d = json.loads(latest.read_text())
         write("spec_latest_maps.csv", [{
-            "snapshot": d["snapshot"], "map": m["map"], "tier": "Freedoom" if m["tier"] == 9 else f"Tier {m['tier']}",
+            "snapshot": d["snapshot"], "map": m["map"], "tier": "Freedoom" if m["tier"] == 9 else "Tier 4 complex" if m["tier"] == 8 else f"Tier {m['tier']}",
             "result": "Exit" if m["exit"] else "Died" if m["dead"] else "Out of time", "points": round(m["points"]["total"], 1),
             "kills": m["kills"], "keys": m["keys"], "doors": m["doors"] + m["locked"], "areas": m["areas"],
             "seconds": round(m["tics"] / 35), "worst_act_ms": m["worst_act_ms"],
@@ -96,13 +98,17 @@ def main() -> None:
     log = RUNS / f"{args.run}.log"
     if log.exists():
         for line in log.read_text().splitlines():
+            if line.startswith("resumed"):
+                train = []
             m = LINE.search(line)
             if not m:
                 continue
-            row = {"run": args.run, "update": int(m[2]), "minutes": float(m[1]), "decisions_per_s": int(m[4]), "randomness": float(m[5])}
-            for t, ex in re.findall(r"t(\d):exit=([\d.]+)", m[7]):
+            row = {"run": args.run, "update": int(m[2]), "minutes": float(m[1]), "decisions_per_s": int(m[4]), "kl": float(m[5]), "clip": float(m[6]), "randomness": float(m[7])}
+            for t, ex in re.findall(r"t(\d):exit=([\d.]+)", m[9]):
                 row[f"tier{t}_exit"] = float(ex)
-            fd = re.search(r"freedoom:exit=[\d.]+/areas=(\d+)", m[7])
+            cx = re.search(r"t4c:exit=([\d.]+)/keys=([\d.]+)/dead=([\d.]+)", m[9])
+            row["complex_exit"], row["complex_keys"], row["complex_died"] = (float(cx[1]), float(cx[2]), float(cx[3])) if cx else (None, None, None)
+            fd = re.search(r"freedoom:exit=[\d.]+/areas=(\d+)", m[9])
             row["freedoom_areas"] = int(fd[1]) if fd else None
             if all(f"tier{k}_exit" in row for k in (1, 2, 3, 4)):
                 train.append(row)
