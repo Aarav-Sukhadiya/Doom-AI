@@ -107,7 +107,7 @@ def evaluate(weights: str, split: str = "val", per_tier: int = 20, tiers=TIERS, 
         import vizdoom
 
         iwad = str(Path(vizdoom.__file__).parent / "freedoom2.wad")
-        jobs += [(9, k, weights, greedy, iwad, f"MAP{k:02d}") for k in range(freedoom_maps[0], freedoom_maps[1] + 1)]
+        jobs += [(9, k, weights, greedy, iwad, f"MAP{k:02d}") for k in range(freedoom_maps[0], freedoom_maps[1] + 1) if k != 31]
     with mp.get_context("forkserver").Pool(procs) as pool:
         results = pool.map(_run, jobs, chunksize=1)
     summary = {}

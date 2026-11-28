@@ -8,8 +8,8 @@ What it copies from the spec:
   tier 2 multi-room exploration with doors, tier 3 keycards and locked doors, tier 4 everything with
   more enemies and two locks. They come from the locked test split of the level generator, which is
   never used for training or for choosing which snapshot ships. A complex tier-4 row (more rooms and
-  doors, up to three locks) and the held-out Freedoom 2 maps MAP21-32 are reported beside them (not in
-  the total).
+  doors, up to three locks) and the held-out Freedoom 2 maps MAP29, MAP30 and MAP32 are reported beside
+  them (not in the total).
 - The submitted DoomAgent class, the official environment at skill 3 and each map's tick cap.
 - The compute rules: 40 ms per decision of the map's tick cap in total, 10 s for the first act(),
   5 s for any other. An agent that breaks one stands still for the rest of the map (the game keeps
@@ -43,10 +43,10 @@ import numpy as np
 REPO = Path(__file__).resolve().parents[2]
 OUT = REPO / "runs" / "spec"
 TIER_WEIGHT = {1: 1, 2: 2, 3: 3, 4: 4}
-TIER_NAME = {1: "Combat & survival", 2: "Multi-room exploration", 3: "Long-horizon progression", 4: "Full gauntlet", 8: "Complex gauntlet (tier 4 variant)", 9: "Freedoom MAP21-32"}
+TIER_NAME = {1: "Combat & survival", 2: "Multi-room exploration", 3: "Long-horizon progression", 4: "Full gauntlet", 8: "Complex gauntlet (tier 4 variant)", 9: "Freedoom MAP29, 30, 32"}
 COMPLEX = 8  # reported beside the total, like the Freedoom maps
 PER_TIER = 25
-FREEDOOM_MAPS = range(21, 33)
+FREEDOOM_MAPS = (29, 30, 32)  # held out; MAP21-28 are practice maps since main21, MAP31 is a cage
 FREEDOOM_TICKS = 4200
 DECISION_BUDGET_S = 0.040
 FIRST_ACT_S = 10.0
@@ -121,6 +121,7 @@ def play(job) -> dict:
          "locked": int(np.sum(opened & (env._door > 0))), "areas": int(s["sectors"]), "pickups": int(s.get("pickups", 0)),
          "decisions": int(s["steps"]), "compute_s": round(used, 2), "budget_s": round(budget, 1), "worst_act_ms": round(1000 * worst, 1),
          "stopped": stopped, "stop_reason": why}
+    r["diag"] = {k: v for k, v in s.items() if k not in r and isinstance(v, (int, float))}
     r["points"] = points(r)
     return r
 

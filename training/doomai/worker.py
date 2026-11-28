@@ -24,7 +24,7 @@ from landmarks import LandmarkTracker  # noqa: E402
 TIER_COUNT = 4
 FREEDOOM_TIER = 5
 COMPLEX_TIER = 6  # stats tag for the complex tier-4 variant
-FREEDOOM_TRAIN_MAPS = 20
+FREEDOOM_TRAIN_MAPS = 28  # Freedoom 2 MAP01-28; MAP29, 30 and 32 are held out for testing, MAP31 is a cage
 FREEDOOM_TICKS = 4200
 FREEDOOM1_MAPS = [f"E{e}M{m}" for e in range(1, 5) for m in range(1, 10)]
 REAL_MAP_SKILLS = (1, 2, 3)
@@ -64,11 +64,12 @@ def worker_main(remote, worker_id: int, envs_per_worker: int, difficulty, weight
             wad, map_name = real_maps[int(build_rng.integers(len(real_maps)))]
             # Practice only: real maps sometimes on easier skills (fewer, weaker monsters) so the agent
             # lives long enough to learn their layouts. Evaluation always uses the official skill 3.
-            wrapper.SKILL = int(build_rng.choice(REAL_MAP_SKILLS, p=REAL_MAP_SKILL_P))
+            skill = wrapper.SKILL = int(build_rng.choice(REAL_MAP_SKILLS, p=REAL_MAP_SKILL_P))
             try:
                 env = ShapedDoomEnv(wad, map_name, episode_ticks=FREEDOOM_TICKS, reward=reward_cfg)
             finally:
                 wrapper.SKILL = 3
+            env.meta = {"skill": float(skill)}
             return env, FREEDOOM_TIER
         w = np.array(weights[:], np.float64)
         tier = int(build_rng.choice(TIER_COUNT, p=w / w.sum())) + 1
@@ -82,6 +83,10 @@ def worker_main(remote, worker_id: int, envs_per_worker: int, difficulty, weight
         path = Path(map_dir) / f"w{worker_id}_e{i}_{counter[0]}.wad"
         write_grid_wad(level.grid, path, player_angle=level.player_angle)
         env = ShapedDoomEnv(str(path), "MAP01", episode_ticks=level.episode_ticks, reward=reward_cfg, subgoal_grid=level.grid)
+        g = level.grid
+        env.meta = {"difficulty": round(d, 2), "level_enemies": float(sum(g.count(c) for c in "zsidckl")), "level_hard": float(sum(g.count(c) for c in "ckl")),
+                    "level_health": float(sum(g.count(c) for c in "hm")), "level_ammo": float(sum(g.count(c) for c in "ae")), "level_doors": float(g.count("D")),
+                    "level_steps": float(level.shortest_steps)}
         return env, COMPLEX_TIER if rich else tier
 
     pending = [builder.submit(build, i) for i in range(envs_per_worker)]
@@ -118,7 +123,7 @@ def worker_main(remote, worker_id: int, envs_per_worker: int, difficulty, weight
                     done = term or trunc
                     stats = None
                     if done:
-                        stats = dict(info["episode_stats"], tier=tiers[i], terms=info["episode_terms"], cap=envs[i].episode_ticks / 4)
+                        stats = dict(info["episode_stats"], **getattr(envs[i], "meta", {}), tier=tiers[i], terms=info["episode_terms"], cap=envs[i].episode_ticks / 4)
                         pre = reset(i)
                     else:
                         pre = observe(obs, trackers[i], action)

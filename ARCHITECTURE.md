@@ -73,8 +73,9 @@ branch (`submission/weights/config.json`). Inference takes about 2 ms per decisi
 - **Levels** (`maps/`): `grid.py` compiles ASCII layouts into UDMF maps with doors, coloured locked doors, keys,
   enemies, items, weapons and both exit kinds. `generate.py` makes tiers 1 to 4 at a difficulty from 0 to 1,
   checks every level is solvable with a key-aware search, and splits seeds 80/10/10 into training, validation and
-  locked test levels. The agent also practises on Freedoom 2 MAP01-20 and Freedoom 1 E1M1-E4M9 (15% of games,
-  sometimes at easier skill); Freedoom 2 MAP21-32 are only ever used for testing.
+  locked test levels. The agent also practises on Freedoom 2 MAP01-28 and Freedoom 1 E1M1-E4M9 (15 to 18% of games,
+  sometimes at easier skill); Freedoom 2 MAP29, MAP30 and MAP32 are only used for testing (MAP21-28 joined
+  practice in main21; MAP31 starts the player in a cage).
 - **Curriculum**: per-tier difficulty rises by 0.1 when the recent exit rate passes 0.45 and falls by 0.05 below
   0.15; 35% of games are forced to full difficulty. `focus.py` shifts the tier mix from spec-test results (the
   submitted agent was trained with weights 1.25 / 1 / 1 / 1.25 for tiers 1 to 4).
@@ -104,7 +105,7 @@ Privileged game state (position, door locks, sector heights) is used only to com
   `two_rooms.wad` through the real `DoomAgent`, scored with a simple proxy.
 - **Spec test** (`spec_test.py`): our copy of the official evaluation. 25 locked test levels per tier (100 for
   the final pick), the official tick caps and compute limits, points in the four official categories with tier
-  weights 1 to 4 (point values are our estimate). Freedoom 2 MAP21-32 are reported beside it.
+  weights 1 to 4 (point values are our estimate). Held-out Freedoom 2 maps are reported beside it.
 - **Auto-ship** (`autoship.py`): a snapshot replaces `submission/weights` only if it beats the shipped validation
   score by 0.3, is within 0.5 of the shipped spec score, and `validate.py` passes; then it is committed and pushed.
 - **Final pick** (`final_pick.py`): the leading snapshots on 100 locked levels per tier. Main20 update 4200 won

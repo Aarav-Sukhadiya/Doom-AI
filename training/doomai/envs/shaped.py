@@ -51,6 +51,7 @@ LOOKUP_CELL = 16.0
 AMMO_SLICE = slice(S.VITALS_INDEX["ammo_bullets"], S.VITALS_INDEX["ammo_cells"] + 1)
 ENEMY_TYPES = np.array([i for i, t in enumerate(S.ENTITY_TYPES) if t.startswith("enemy")])
 SELECTED_AMMO = S.VITALS_INDEX["selected_weapon_ammo"]
+SELECTED_WEAPON = S.VITALS_INDEX["selected_weapon"]
 HEALTH = S.VITALS_INDEX["health"]
 AMMO_LOW = np.array([40.0, 8.0, 4.0, 40.0], np.float32)  # bullets, shells, rockets, cells: below this counts as running low
 HEALTH_LOW = 60.0
@@ -145,6 +146,11 @@ class ShapedDoomEnv(DoomEnv):
         self.futile_uses = 0
         self.dodges = 0
         self.boxed_fighting = 0
+        # Diagnostics only (logged, never rewarded): why games end the way they do.
+        self._diag = {"dry_steps": 0, "low_hp_steps": 0, "fist_fights": 0, "enemy_steps": 0, "min_health": float(obs["vitals"][HEALTH]),
+                      "health_gained": 0.0, "ammo_gained": 0.0, "ammo_spent": 0.0, "dealt": 0.0, "taken": 0.0, "use_presses": 0,
+                      "weapon_switches": 0, "max_stall": 0, "first_key_step": -1.0, "last_progress_step": 0}
+        self._stall = 0
         self._threat = self._incoming(obs)
         self._visit(st)
         self._enemy_in_view = self._sees_enemy(obs)
@@ -268,6 +274,8 @@ class ShapedDoomEnv(DoomEnv):
                 # more than walking rooms it has already seen.
                 cell_reward *= cfg["new_cell_exit_boost"]
             terms["new_cell"] = cell_reward
+            self._stall = 0 if cell_reward > 0 else self._stall + 1
+            self._diag["max_stall"] = max(self._diag["max_stall"], self._stall)
             if self._subgoals is not None:
                 phi = self._potential(st, obs["vitals"])
                 scale = cfg["subgoal"]
@@ -287,6 +295,25 @@ class ShapedDoomEnv(DoomEnv):
         if st["dead"]:
             terms["death"] = cfg["death"] + cfg["death_early"] * left
 
+        d = self._diag
+        act = np.asarray(action)
+        d["dry_steps"] += int(np.sum(ammo) <= 0)
+        d["low_hp_steps"] += int(health < 30)
+        d["min_health"] = min(d["min_health"], health)
+        seen = self._sees_enemy(obs)
+        d["health_gained"] += max(0.0, health - self._prev["health"]) if alive else 0.0
+        d["ammo_gained"] += float(np.sum(np.maximum(0.0, ammo - self._prev["ammo"])))
+        d["ammo_spent"] += float(np.sum(np.maximum(0.0, self._prev["ammo"] - ammo)))
+        d["dealt"] += max(0.0, dealt_now - self._prev["damage_dealt"])
+        d["taken"] += max(0.0, taken)
+        d["enemy_steps"] += int(seen)
+        d["fist_fights"] += int(bool(act[6]) and obs["vitals"][SELECTED_WEAPON] <= 1 and seen)
+        d["use_presses"] += int(bool(act[7]))
+        d["weapon_switches"] += int(bool(act[8]))
+        if d["first_key_step"] < 0 and terms["key"] > 0:
+            d["first_key_step"] = float(self.episode_steps)
+        if terms["key"] > 0 or terms["door"] > 0 or terms["locked_door"] > 0 or terms.get("new_sector", 0) > 0:
+            d["last_progress_step"] = self.episode_steps
         self._prev.update(kills=st["kills"], damage_taken=st["damage_taken"], damage_dealt=dealt_now, keys=keys.copy(), ammo=ammo.copy(),
                           health=health, armor=armor, weapons=weapons)
         for k, v in terms.items():
@@ -307,5 +334,14 @@ class ShapedDoomEnv(DoomEnv):
                 "futile_uses": float(self.futile_uses),
                 "dodges": float(self.dodges),
                 "boxed_fighting": float(self.boxed_fighting),
+                "locks": float(np.sum(self._door > 0)),
+                "locks_opened": float(np.sum(self._opened & (self._door > 0))),
+                "end_health": float(health),
+                "end_ammo": float(np.sum(ammo)),
+                "end_weapon": float(obs["vitals"][SELECTED_WEAPON]),
+                "weapons_owned": float(weapons),
+                "end_stall": float(self._stall),
+                "since_progress": float(self.episode_steps - self._diag["last_progress_step"]),
+                **{k: float(v) for k, v in self._diag.items() if k != "last_progress_step"},
             }
         return obs, float(sum(terms.values())), terminated, truncated, info

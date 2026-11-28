@@ -34,6 +34,8 @@ REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "submission"))
 
 from doomnet import USE_COOLDOWN, DoomNet, decode_action, log_prob_entropy, sample, stack, to_tensors  # noqa: E402
+from doomnet import split_logits  # noqa: E402
+from doomobs import HEADS  # noqa: E402
 
 from doomai.worker import worker_main  # noqa: E402
 
@@ -96,6 +98,68 @@ LAYOUT = {
         "Worker restarts and skipped updates (should stay flat)": ["Multiline", [r"health/.*"]],
     },
 }
+
+
+
+DIAG_EVERY = 10  # updates between rows of runs/<run>/diag.jsonl
+
+
+def tier_summary(hist: list) -> dict:
+    """Means of every per-game number for one tier, plus how games ended and the reward terms."""
+    out = {"games": float(len(hist))}
+    keys = {k for s in hist for k, v in s.items() if isinstance(v, (int, float)) and k != "tier"}
+    for k in sorted(keys):
+        vals = [s[k] for s in hist if k in s]
+        out[k] = float(np.mean(vals))
+    out["timeout"] = float(np.mean([not s["exit"] and not s["dead"] for s in hist]))
+    for end in ("dead", "exit"):
+        sub = [s for s in hist if s[end]]
+        if sub:
+            out[f"{end}_at"] = float(np.mean([s["steps"] / max(1.0, s.get("cap", s["steps"])) for s in sub]))
+    dead = [s for s in hist if s["dead"]]
+    if dead:
+        out["dead_dry"] = float(np.mean([s.get("end_ammo", 1) <= 0 for s in dead]))
+        out["dead_fist"] = float(np.mean([s.get("end_weapon", 2) <= 1 for s in dead]))
+        out["dead_no_key"] = float(np.mean([s["keys"] < 0.5 for s in dead]))
+    stuck = [s for s in hist if not s["exit"] and not s["dead"]]
+    if stuck:
+        out["timeout_since_progress"] = float(np.mean([s.get("since_progress", 0) for s in stuck]))
+        out["timeout_keys"] = float(np.mean([s["keys"] for s in stuck]))
+    terms = {k for s in hist for k in s.get("terms", {})}
+    out["terms"] = {k: float(np.mean([s.get("terms", {}).get(k, 0.0) for s in hist])) for k in sorted(terms)}
+    return out
+
+
+def group_norms(net, grads: bool = False) -> dict:
+    """L2 norm of the weights (or gradients) of each top-level part of the network."""
+    sq: dict = {}
+    for name, p in net.named_parameters():
+        t = p.grad if grads else p
+        if t is None:
+            continue
+        g = name.split(".")[0]
+        sq[g] = sq.get(g, 0.0) + t.detach().float().pow(2).sum()
+    keys = list(sq)
+    vals = torch.stack([sq[k] for k in keys]).sqrt().tolist() if keys else []
+    return dict(zip(keys, vals))
+
+
+def branch_scale(net, xt: dict, prev) -> dict:
+    """Mean size of what each input branch adds to the trunk, on one minibatch: a memory whose
+    output stays near zero next to the trunk is not being used."""
+    sizes, hooks = {}, []
+    for name in ("trunk", "crumb_out", "space_out", "map_out", "slot_out"):
+        mod = getattr(net, name, None)
+        if mod is not None:
+            hooks.append(mod.register_forward_hook(lambda m, i, o, n=name: sizes.__setitem__(n, o.detach().abs().mean())))
+    try:
+        flat = {k: v.reshape(-1, *v.shape[2:]) for k, v in xt.items()}
+        net.encode(flat, prev.reshape(-1, prev.shape[-1]))
+    finally:
+        for h in hooks:
+            h.remove()
+    keys = list(sizes)
+    return dict(zip(keys, torch.stack([sizes[k] for k in keys]).tolist())) if keys else {}
 
 
 class Workers:
@@ -308,7 +372,7 @@ def main(argv=None) -> None:
     p.add_argument("--fire-mask", action="store_true", help="block ATTACK when no enemy is in view (action mask from observation fields)")
     p.add_argument("--freedoom-share", type=float, default=0.0, help="share of practice episodes on real Freedoom 2 levels MAP01-MAP20 (logged as tier5)")
     p.add_argument("--complex-share", type=float, default=0.0, help="share of tier-4 practice levels built as the complex variant (logged as tier6 / t4c); live-adjustable via complex_share in tier_weights.json")
-    p.add_argument("--eval-freedoom", action="store_true", help="background validation also plays held-out Freedoom 2 MAP21-MAP32")
+    p.add_argument("--eval-freedoom", action="store_true", help="background validation also plays held-out Freedoom 2 MAP29, MAP30 and MAP32")
     p.add_argument("--no-cuda-graphs", action="store_true", help="run rollout decisions in eager mode (same results, slower)")
     args = p.parse_args(argv)
     if args.rollout % args.chunk:
@@ -534,6 +598,12 @@ def main(argv=None) -> None:
                     break
                 opt.zero_grad(set_to_none=True)
                 loss.backward()
+                if m + mb_size >= len(seqs):
+                    with torch.no_grad():
+                        diag_grads = group_norms(net, grads=True)
+                        diag_heads = [(-(torch.log_softmax(part, -1).exp() * torch.log_softmax(part, -1)).sum(-1)).mean() for part in split_logits(logits)]
+                        diag_heads = torch.stack(diag_heads).tolist()
+                        diag_batch = (xt, prev_b[t_idx, b_idx])
                 grad = torch.nn.utils.clip_grad_norm_(net.parameters(), args.max_grad)
                 if not torch.isfinite(grad):
                     bad_update = True
@@ -559,6 +629,23 @@ def main(argv=None) -> None:
 
         update += 1
         total_steps += T * B
+        if update % DIAG_EVERY == 0:
+            with torch.no_grad():
+                choice_np = choice_b.reshape(-1, choice_b.shape[-1]).cpu().numpy()
+                diag = {
+                    "update": update, "time": time.time(), "lr": opt.param_groups[0]["lr"], "ent_coef": ent_coef,
+                    "ppo": {k: float(np.mean(v)) for k, v in stats.items() if v}, "ev": None,
+                    "adv_raw_std": float(adv.std()), "ret_std": float(ret_norm.std),
+                    "head_entropy": dict(zip([n for n, _ in HEADS], diag_heads)),
+                    "action_share": {n: np.bincount(choice_np[:, i], minlength=k).tolist() for i, (n, k) in enumerate(HEADS)},
+                    "grad_norm": diag_grads, "weight_norm": group_norms(net),
+                    "branch_scale": branch_scale(net, *diag_batch),
+                    "difficulty": list(difficulty[:]), "tier_weights": list(weights[:]), "complex_share": complex_share[0],
+                    "tiers": {str(t): tier_summary(list(tier_hist[t])) for t in tier_hist if tier_hist[t]},
+                }
+                for n, c in diag["action_share"].items():
+                    tot = max(1, sum(c))
+                    diag["action_share"][n] = [round(x / tot, 4) for x in c]
         for tier in args.tiers:
             hist = tier_hist[tier]
             if len(hist) >= 30:
@@ -583,6 +670,19 @@ def main(argv=None) -> None:
             if v:
                 w.add_scalar(f"ppo/{k}", float(np.mean(v)), update)
         w.add_scalar("ppo/explained_variance", ev, update)
+        if update % DIAG_EVERY == 0:
+            diag["ev"] = ev
+            with open(run_dir / "diag.jsonl", "a") as f:
+                f.write(json.dumps(diag) + "\n")
+            for n, v in diag["head_entropy"].items():
+                w.add_scalar(f"heads/entropy_{n}", v, update)
+            for n, c in diag["action_share"].items():
+                for k, v in enumerate(c):
+                    w.add_scalar(f"actions/{n}_{k}", v, update)
+            for n, v in diag["grad_norm"].items():
+                w.add_scalar(f"grad_norm/{n}", v, update)
+            for n, v in diag["branch_scale"].items():
+                w.add_scalar(f"branch_scale/{n}", v, update)
         w.add_scalar("ppo/entropy_coef", ent_coef, update)
         w.add_scalar("ref/kl_low", KL_BAND[0], update)
         w.add_scalar("ref/kl_high", KL_BAND[1], update)
@@ -593,9 +693,13 @@ def main(argv=None) -> None:
             hist = list(tier_hist[tier])
             if tier <= TIER_COUNT and weights[tier - 1] > 0:
                 w.add_scalar(f"curriculum/difficulty_t{tier}", difficulty[tier - 1], update)
-            if hist:
-                for key in ("exit", "dead", "kills", "sectors", "keys", "doors_opened", "steps", "return"):
-                    w.add_scalar(f"tier{tier}/{key}", float(np.mean([s[key] for s in hist])), update)
+            if hist and update % 5 == 0:
+                summary = tier_summary(hist)
+                for key, v in summary.items():
+                    if key != "terms":
+                        w.add_scalar(f"tier{tier}/{key}", v, update)
+                for key, v in summary["terms"].items():
+                    w.add_scalar(f"terms_t{tier}/{key}", v, update)
                 w.add_scalar(f"tier{tier}/time_used", float(np.mean([s["steps"] / max(1.0, s.get("cap", s["steps"])) for s in hist])), update)
         if recent:
             for key in recent[-1]["terms"]:
@@ -635,7 +739,7 @@ def main(argv=None) -> None:
             evaluator = (update, out, subprocess.Popen(
                 ["nice", "-n", "10", sys.executable, "-m", "doomai.evaluate", "--weights", str(snap), "--split", "val",
                  "--per-tier", str(args.eval_per_tier), "--procs", str(args.eval_procs), "--out", str(out)]
-                + (["--freedoom-maps", "21", "32"] if args.eval_freedoom else []),
+                + (["--freedoom-maps", "29", "32"] if args.eval_freedoom else []),
                 cwd=str(REPO), env=dict(os.environ, PYTHONPATH=str(REPO / "training")),
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
         if evaluator is not None and evaluator[2].poll() is not None:

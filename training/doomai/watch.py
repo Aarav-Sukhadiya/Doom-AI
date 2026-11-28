@@ -155,7 +155,7 @@ def main() -> None:
     p.add_argument("--seed", type=int, default=0, help="index into the validation seeds of that tier")
     p.add_argument("--wad", default="", help="play this WAD instead of a generated level")
     p.add_argument("--map", default="MAP01", help="map inside --wad, e.g. MAP21 of freedoom2.wad")
-    p.add_argument("--freedoom", default="", help="shortcut: Freedoom 2 map, e.g. MAP21 (held-out from training)")
+    p.add_argument("--freedoom", default="", help="shortcut: Freedoom 2 map, e.g. MAP21 (MAP29, 30 and 32 are held out from training)")
     p.add_argument("--ticks", type=int, default=0, help="episode length in tics for --wad (default 2100, Freedoom 4200)")
     p.add_argument("--all", action="store_true", help="one level per tier plus maps/two_rooms.wad")
     p.add_argument("--weights", default="", help="a training snapshot; default is the shipped submission")
