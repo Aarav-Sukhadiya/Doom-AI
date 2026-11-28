@@ -30,7 +30,9 @@ REWARD = {
     "death": -2.0,
     "death_early": -3.0,
     "ammo_used": -0.02,
-    "pickup_health": 0.02,
+    # At most 0.009 per HP even at zero health (x3 need boost), below the 0.01 per HP that damage costs,
+    # so taking damage and then healing never pays.
+    "pickup_health": 0.003,
     "pickup_armor": 0.005,
     "pickup_ammo": 0.01,
     "pickup_weapon": 1.5,

@@ -219,7 +219,7 @@ class Workers:
                 print(f"worker {i} died ({str(err).splitlines()[-1] if str(err) else 'EOF'}); restarting", flush=True)
                 obs = self._restart(i)
                 restarts += 1
-                out = [(o, 0.0, True, None) for o in obs]
+                out = [(o, 0.0, True, None, None) for o in obs]
             results.extend(out)
         return results, restarts
 
@@ -475,6 +475,7 @@ def main(argv=None) -> None:
     decide = Decide(net, graphs=device.type == "cuda" and not args.no_cuda_graphs)
     rew_np = np.zeros((T, B), np.float32)
     done_np = np.zeros((T, B), np.float32)
+    boot_np = np.zeros((T, B), np.float32)  # gamma * V(last observation) where the tick cap cut an episode
 
     tier_hist = {t: deque(maxlen=100) for t in range(1, TIER_COUNT + 3)}
     recent = deque(maxlen=200)
@@ -554,7 +555,17 @@ def main(argv=None) -> None:
             done_np[t, lo:hi] = dones
             actions = sent[w]
             rays = np.stack([o["rays"] for o in cur_obs[w]]) if args.use_release else None
-            cd[lo:hi] = np.where(dones > 0, 0, next_use_cooldown(cd[lo:hi], actions[:, 7] == 1, rays, args.use_release))
+            cd_next = next_use_cooldown(cd[lo:hi], actions[:, 7] == 1, rays, args.use_release)
+            # A tick-cap cut is not a real end: bootstrap from the value of the observation it cut off,
+            # using the GRU state, previous action and USE mask that observation would have been decided with.
+            boot_np[t, lo:hi] = 0.0
+            cut = np.array([i for i, r in enumerate(results) if r[4] is not None], np.int64)
+            if cut.size:
+                e = torch.from_numpy(lo + cut).to(device)
+                _, v_fin, _ = net(batch([results[i][4] for i in cut]), torch.from_numpy(actions[cut].astype(np.float32)).to(device),
+                                  h_state[e], torch.from_numpy((cd_next[cut] == 0).astype(np.float32)).to(device))
+                boot_np[t, lo + cut] = args.gamma * v_fin.float().cpu().numpy()
+            cd[lo:hi] = np.where(dones > 0, 0, cd_next)
             prev[lo:hi] = actions.astype(np.float32) * (1.0 - dones)[:, None]
             if dones.any():
                 h_state[lo:hi] *= torch.from_numpy(1.0 - dones).to(device).unsqueeze(-1)
@@ -583,7 +594,7 @@ def main(argv=None) -> None:
             _, last_value, _ = net(x, torch.from_numpy(prev).to(device), h_state, allowed)
 
         h_chunks = rb["h"]
-        rewards = torch.from_numpy(rew_np).to(device) / ret_norm.std
+        rewards = torch.from_numpy(rew_np).to(device) / ret_norm.std + torch.from_numpy(boot_np).to(device)
         values = rb["value"]
         dones = torch.from_numpy(done_np).to(device)
         adv, returns = gae(rewards, values, dones, last_value, args.gamma, args.lam)
@@ -661,6 +672,7 @@ def main(argv=None) -> None:
                     "update": update, "time": time.time(), "lr": opt.param_groups[0]["lr"], "ent_coef": ent_coef,
                     "ppo": {k: float(np.mean(v)) for k, v in stats.items() if v}, "ev": None,
                     "adv_raw_std": float(adv.std()), "ret_std": float(ret_norm.std),
+                    "tick_cap_cuts": int(np.count_nonzero(boot_np)),
                     "head_entropy": dict(zip([n for n, _ in HEADS], diag_heads)),
                     "action_share": {n: np.bincount(choice_np[:, i], minlength=k).tolist() for i, (n, k) in enumerate(HEADS)},
                     "grad_norm": diag_grads, "weight_norm": group_norms(net),

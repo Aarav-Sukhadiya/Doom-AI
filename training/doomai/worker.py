@@ -125,13 +125,15 @@ def worker_main(remote, worker_id: int, envs_per_worker: int, difficulty, weight
                 for i, action in enumerate(data):
                     obs, reward, term, trunc, info = envs[i].step(action)
                     done = term or trunc
-                    stats = None
+                    stats = fin = None
                     if done:
+                        if trunc and not term:  # tick cap: the learner bootstraps from this last observation
+                            fin = observe(obs, trackers[i], action)
                         stats = dict(info["episode_stats"], **getattr(envs[i], "meta", {}), tier=tiers[i], terms=info["episode_terms"], cap=envs[i].episode_ticks / 4)
                         pre = reset(i)
                     else:
                         pre = observe(obs, trackers[i], action)
-                    out.append((pre, reward, done, stats))
+                    out.append((pre, reward, done, stats, fin))
                 remote.send(out)
             elif cmd == "close":
                 break
