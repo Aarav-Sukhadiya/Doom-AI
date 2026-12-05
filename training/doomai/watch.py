@@ -52,7 +52,7 @@ def load_agent(weights: str, greedy: bool):
 def play(agent, wad: str, map_name: str, ticks: int, lmp: Path, seed: int) -> tuple[dict, list]:
     from doomai.envs.shaped import ShapedDoomEnv
 
-    env = ShapedDoomEnv(wad, map_name, episode_ticks=ticks)
+    env = ShapedDoomEnv(wad, map_name, episode_ticks=ticks or 2100, auto_ticks=not ticks)  # ticks 0: sized to the map
     obs, _ = env.reset(seed=seed, options={"record_path": str(lmp)})
     agent.reset()
     trace = []
@@ -76,7 +76,7 @@ def play(agent, wad: str, map_name: str, ticks: int, lmp: Path, seed: int) -> tu
         if term or trunc:
             break
     env.close()
-    return info["episode_stats"], trace
+    return dict(info["episode_stats"], ticks=float(env.episode_ticks)), trace
 
 
 def summarise(name: str, stats: dict, trace: list) -> str:
@@ -156,7 +156,7 @@ def main() -> None:
     p.add_argument("--wad", default="", help="play this WAD instead of a generated level")
     p.add_argument("--map", default="MAP01", help="map inside --wad, e.g. MAP21 of freedoom2.wad")
     p.add_argument("--freedoom", default="", help="shortcut: Freedoom 2 map, e.g. MAP21 (MAP29, 30 and 32 are held out from training)")
-    p.add_argument("--ticks", type=int, default=0, help="episode length in tics for --wad (default 2100, Freedoom 4200)")
+    p.add_argument("--ticks", type=int, default=0, help="episode length in tics for --wad (default: sized to the map, ExitHint.ticks)")
     p.add_argument("--all", action="store_true", help="one level per tier plus maps/two_rooms.wad")
     p.add_argument("--weights", default="", help="a training snapshot; default is the shipped submission")
     p.add_argument("--greedy", action="store_true")
@@ -176,7 +176,7 @@ def main() -> None:
         jobs.append(("wad", str(REPO / "maps" / "two_rooms.wad"), 0))
     elif args.freedoom:
         jobs.append(("wad", str(Path(vd.__file__).parent / "freedoom2.wad"), 0))
-        args.map, args.ticks = args.freedoom.upper(), args.ticks or 4200
+        args.map = args.freedoom.upper()
     elif args.wad:
         jobs.append(("wad", str(Path(args.wad).resolve()), 0))
     else:
@@ -198,9 +198,10 @@ def main() -> None:
             ticks, name, map_name = level.episode_ticks, f"tier {what} (validation seed {seed})", "MAP01"
         else:
             map_name = args.map if not args.all else "MAP01"
-            wad, ticks, name = what, args.ticks or 2100, f"{Path(what).name} {map_name}"
+            wad, ticks, name = what, args.ticks or (2100 if args.all else 0), f"{Path(what).name} {map_name}"  # two_rooms.wad: its official 2100
         lmp = OUT / f"{Path(wad).stem}_{map_name}.lmp"
         stats, trace = play(agent, wad, map_name, ticks, lmp, seed)
+        ticks = int(stats["ticks"])
         report = summarise(name, stats, trace)
         print(report, flush=True)
         lmp.with_suffix(".trace.txt").write_text(report + "\n")

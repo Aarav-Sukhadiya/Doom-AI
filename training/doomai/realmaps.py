@@ -6,7 +6,7 @@ IWAD the official wrapper uses, like Freedoom 1 does. Every fifth map of each pa
 is held out for testing; the rest are practice maps.
 
 Maps are left out when the sensors cannot cover them (over 2048 sectors), when they have no normal
-exit (boss maps such as MAP30), or when the player cannot move from the start.
+exit (boss maps such as MAP30) or no way from the start to it, or when the player cannot move from the start.
 
     python -m doomai.realmaps       # list what is on disk
 """
@@ -27,11 +27,17 @@ PACKS = {
     "requiem": "REQUIEM.WAD",
     "av": "AV.WAD",
     "scythe2": "scythe2.wad",
-    "gd": "gd.wad",
+    # Left out: gd.wad (Gothic Deathmatch). Its exit lines sit in sealed rooms and are crossed by a scripted
+    # voodoo doll, so the player cannot walk to an exit on any of its maps.
 }
 NORMAL_EXITS = {11, 52, 197}  # switch, walk-over, Boom gun/switch exit (secret exits do not count)
 MAX_SECTORS = 2048
-BROKEN = {("scythe2", "MAP31")}  # the player cannot move from the start
+BROKEN = {
+    ("scythe2", "MAP31"),  # the player cannot move from the start
+    # No way from the player start to an exit line (scripted or boss exits; doomai.envs.exithint finds no route).
+    ("requiem", "MAP21"),
+    ("av", "MAP30"),
+}
 
 
 def _lumps(path: Path):

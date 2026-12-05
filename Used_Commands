@@ -1,0 +1,22 @@
+for s in 0 1 2 3 4 5 6 7; do
+  PYTHONPATH=training uv run python -m doomai.watch --tier 4 --seed $s --no-window | grep result
+done
+
+cd ~/Projects/Python_Projects/Doom-AI
+uv sync --group train
+PYTHONPATH=training uv run python -m doomai.watch --wad maps/two_rooms.wad
+
+PYTHONPATH=training uv run python -m doomai.watch --tier 3 --seed <good> --no-window --video runs/demo_tier3.mp4
+PYTHONPATH=training uv run python -m doomai.watch --tier 4 --seed <good> --no-window --video runs/demo_tier4.mp4
+
+cd ~/Projects/Python_Projects/Doom-AI
+nohup env PYTHONPATH=training uv run python -m doomai.train --run main21 \
+    --resume runs/main20/latest.pt \
+    --workers 14 --envs-per-worker 4 --lr 5e-5 --gamma 0.998 --ent 0.005 --max-grad 1.0 \
+    --tiers 1 2 3 4 --tier-weights 1.25 1 1 1.25 \
+    --slots --crumbs --map --weapon --space --fire-mask --entity-range 4 \
+    --freedoom-share 0.15 --hard-share 0.35 --subgoal 0.05 --raise-at 0.45 \
+    --save-every 20 --eval-every 200 --eval-per-tier 20 --eval-freedoom \
+    --hours 100000 > runs/main21.log 2>&1 &
+
+tail -f runs/main21.log.

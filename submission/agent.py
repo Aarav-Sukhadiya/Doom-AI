@@ -27,10 +27,8 @@ class DoomAgent:
         self.fire_mask = bool(config.get("fire_mask", False))
         self.use_release = bool(config.get("use_release", False))
         self.aim_mask = bool(config.get("aim_mask", False))
-        self.net = DoomNet(hidden=int(config.get("hidden", 256)), slots=bool(config.get("slots", False)),
-                           crumbs=bool(config.get("crumbs", False)), mapping=bool(config.get("map", False)),
-                           weapon=bool(config.get("weapon", False)), space=bool(config.get("space", False)))
-        self.tracker = LandmarkTracker(float(config.get("entity_range", 1.0)), mapping=bool(config.get("map", False)))
+        self.net = DoomNet.from_config(config)
+        self.tracker = LandmarkTracker.from_config(config)
         weights = WEIGHTS_DIR / "model.pt"
         if weights.exists():
             state = torch.load(weights, map_location="cpu", weights_only=True)

@@ -8,7 +8,18 @@ from __future__ import annotations
 
 import numpy as np
 
-from landmarks import CRUMB_FEATURES, MAP_CHANNELS, MAP_VIEW, NUM_SLOTS, SLOT_FEATURES, LandmarkTracker
+from landmarks import (
+    CLOCK_FEATURES,
+    COARSE_CHANNELS,
+    COARSE_VIEW,
+    CRUMB_FEATURES,
+    MAP_CHANNELS,
+    MAP_VIEW,
+    NUM_MEMO,
+    NUM_SLOTS,
+    SLOT_FEATURES,
+    LandmarkTracker,
+)
 
 NUM_RAYS = 64
 NUM_HIT_TYPES = 6
@@ -132,7 +143,30 @@ def observe(obs: dict, tracker: LandmarkTracker, action) -> dict[str, np.ndarray
             out["map"] = tracker.map_view()
         except Exception:
             out["map"] = np.zeros((MAP_CHANNELS, MAP_VIEW, MAP_VIEW), np.uint8)
+    if tracker.use_coarse:
+        try:
+            out["map_coarse"] = tracker.coarse_view()
+        except Exception:
+            out["map_coarse"] = np.zeros((COARSE_CHANNELS, COARSE_VIEW, COARSE_VIEW), np.uint8)
+    if tracker.use_memo:
+        try:
+            out["memo"] = tracker.memo()
+        except Exception:
+            out["memo"] = np.zeros((NUM_MEMO, SLOT_FEATURES), np.float32)
+    if tracker.use_clock:
+        out["clock"] = tracker.clock()
+    if tracker.ent_vel:
+        out["ent_vel"] = entity_velocity(obs)
     return out
+
+
+ENT_VEL_SCALE = 16.0  # units per tic; fireballs fly at 10-20, a rocket at 20, so the clipped features saturate
+
+
+def entity_velocity(obs: dict) -> np.ndarray:
+    """(32, 2) relative forward and sideways velocity of each entity, scaled by 1/16 and clipped at 4."""
+    feats = np.nan_to_num(np.asarray(obs["visible_entities"]["features"], np.float32), nan=0.0, posinf=0.0, neginf=0.0)
+    return (feats[:, 3:5] / ENT_VEL_SCALE).clip(-4.0, 4.0).astype(np.float32)
 
 
 def stack(batch: list[dict[str, np.ndarray]]) -> dict[str, np.ndarray]:

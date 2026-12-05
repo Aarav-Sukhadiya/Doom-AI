@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 
 from doom_env import make_env
-from doomai.envs.shaped import ShapedDoomEnv
+from doomai.envs.shaped import REWARD, ShapedDoomEnv
 from doomai.maps.generate import solve_path
 from doomai.maps.grid import write_grid_wad
 from doomai.maps.walker import walk
@@ -65,7 +65,7 @@ def test_kill_and_damage_dealt(tmp_path):
     assert dealt > 0.0
 
 
-def test_death_penalty_scales_with_time_left(tmp_path):
+def test_death_penalty_does_not_depend_on_time(tmp_path):
     env = ShapedDoomEnv(str(write_grid_wad("###########\n#P.......c#\n#ccc......#\n###########", tmp_path / "m.wad")), "MAP01", episode_ticks=8000)
     env.reset(seed=0)
     for _ in range(2000):
@@ -74,7 +74,8 @@ def test_death_penalty_scales_with_time_left(tmp_path):
             break
     env.close()
     assert term and info["episode_stats"]["dead"] == 1.0
-    assert -12.0 <= info["reward_terms"]["death"] < -2.0
+    assert info["reward_terms"]["death"] == REWARD["death"] + REWARD["death_early"]
+    assert REWARD["death_early"] == 0.0  # a time-scaled death penalty pays the agent to stall
 
 
 def test_observations_match_official_env(tmp_path):

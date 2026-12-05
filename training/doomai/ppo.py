@@ -39,6 +39,9 @@ from doomobs import HEADS, next_use_cooldown  # noqa: E402
 
 from doomai.worker import worker_main  # noqa: E402
 
+# Parameter-name prefixes of input branches that --init may add to an older checkpoint (zero-initialised).
+NEW_BRANCH_PREFIXES = ("slot_", "crumb_", "map_", "weapon.", "space_", "clock_", "entv_")
+
 TIER_COUNT = 4
 KL_BAND = (0.005, 0.03)
 
@@ -150,6 +153,27 @@ def tier_summary(hist: list) -> dict:
     return out
 
 
+def carry_over(net, opt, checkpoint: dict, new_names: set) -> None:
+    """--init from a full checkpoint: give every parameter that existed before its Adam moments back.
+    A fresh Adam moves every weight by about the learning rate on its first steps, whatever the gradient,
+    which shook a trained policy (KL 0.27 on the first update). New branches start with fresh state."""
+    names = [n for n, _ in net.named_parameters()]
+    old_names = [n for n in names if n not in new_names]
+    saved = checkpoint["optimizer"]
+    if len(saved["param_groups"][0]["params"]) != len(old_names):
+        print("  optimizer state does not line up with the old parameters; starting Adam fresh", flush=True)
+        return
+    params = dict(net.named_parameters())
+    for k, v in saved["state"].items():
+        if "exp_avg" in v and tuple(v["exp_avg"].shape) != tuple(params[old_names[int(k)]].shape):
+            print("  optimizer state shapes differ from the parameters; starting Adam fresh", flush=True)
+            return
+    index = {n: i for i, n in enumerate(names)}
+    sd = opt.state_dict()  # keeps the learning rate given now
+    sd["state"] = {index[old_names[int(k)]]: v for k, v in saved["state"].items()}
+    opt.load_state_dict(sd)
+
+
 def group_norms(net, grads: bool = False) -> dict:
     """L2 norm of the weights (or gradients) of each top-level part of the network."""
     sq: dict = {}
@@ -168,7 +192,7 @@ def branch_scale(net, xt: dict, prev) -> dict:
     """Mean size of what each input branch adds to the trunk, on one minibatch: a memory whose
     output stays near zero next to the trunk is not being used."""
     sizes, hooks = {}, []
-    for name in ("trunk", "crumb_out", "space_out", "map_out", "slot_out"):
+    for name in ("trunk", "crumb_out", "space_out", "map_out", "slot_out", "map_coarse_out", "slot_memo_out", "clock_out", "entv_out"):
         mod = getattr(net, name, None)
         if mod is not None:
             hooks.append(mod.register_forward_hook(lambda m, i, o, n=name: sizes.__setitem__(n, o.detach().abs().mean())))
@@ -183,10 +207,10 @@ def branch_scale(net, xt: dict, prev) -> dict:
 
 
 class Workers:
-    def __init__(self, n: int, per: int, difficulty, weights, seed: int, map_dir: str, reward: dict | None = None, hard_share: float = 0.0, freedoom_share: float = 0.0, entity_range: float = 1.0, mapping: bool = False, complex_share=None, practice: dict | None = None):
+    def __init__(self, n: int, per: int, difficulty, weights, seed: int, map_dir: str, reward: dict | None = None, hard_share: float = 0.0, freedoom_share: float = 0.0, tracker_cfg: dict | None = None, complex_share=None, practice: dict | None = None):
         self.n, self.per = n, per
         self.complex_share, self.practice = complex_share, practice
-        self.entity_range, self.mapping = entity_range, mapping
+        self.tracker_cfg = tracker_cfg or {}
         self.reward, self.hard_share, self.freedoom_share = reward, hard_share, freedoom_share
         self.difficulty, self.weights, self.seed, self.map_dir = difficulty, weights, seed, map_dir
         self.ctx = mp.get_context("forkserver")
@@ -197,7 +221,7 @@ class Workers:
 
     def _start(self, i: int, seed: int) -> None:
         parent, child = self.ctx.Pipe()
-        p = self.ctx.Process(target=worker_main, args=(child, i, self.per, self.difficulty, self.weights, seed, self.map_dir, self.reward, self.hard_share, self.freedoom_share, self.entity_range, self.mapping, self.complex_share, self.practice), daemon=True)
+        p = self.ctx.Process(target=worker_main, args=(child, i, self.per, self.difficulty, self.weights, seed, self.map_dir, self.reward, self.hard_share, self.freedoom_share, self.tracker_cfg, self.complex_share, self.practice), daemon=True)
         p.start()
         child.close()
         self.remotes[i], self.procs[i] = parent, p
@@ -381,6 +405,11 @@ def main(argv=None) -> None:
     p.add_argument("--map", action="store_true", help="level map memory input: 32x32 map built from rays and odometry")
     p.add_argument("--weapon", action="store_true", help="learned next-weapon action head")
     p.add_argument("--space", action="store_true", help="room-around-me input: nearest wall and mean distance in 8 directions")
+    p.add_argument("--coarse-map", action="store_true", help="map-scale input: 32x32 coarse map at 256 units per cell with an explored-edge channel")
+    p.add_argument("--memo", action="store_true", help="several remembered keys, locked doors and doors, forgotten once used")
+    p.add_argument("--clock", action="store_true", help="decisions-since-start input")
+    p.add_argument("--ent-vel", action="store_true", help="entity input with unclipped velocities (fast projectiles)")
+    p.add_argument("--teleport", action="store_true", help="clear position memories when the rays show a teleport")
     p.add_argument("--entity-range", type=float, default=4.0, help="landmark distance cap for entities, in 1024-unit steps (1.0 before main10)")
     p.add_argument("--eval-every", type=int, default=200, help="score a snapshot on validation levels every N updates in the background (0 = off)")
     p.add_argument("--eval-procs", type=int, default=3)
@@ -394,9 +423,9 @@ def main(argv=None) -> None:
     p.add_argument("--mechanics-share", type=float, default=0.0, help="share of tier 2-4 practice levels with lifts, remote switches and gates, and teleporters")
     p.add_argument("--tier4-ammo", type=int, default=0, help="extra ammo pickups added to every tier-4 practice level (test levels unchanged)")
     p.add_argument("--exit-hint", type=float, default=0.0, help="real maps: reward per 64 units closer to an exit along the map (training only)")
+    p.add_argument("--near-exit", type=float, default=0.0, help="share of real-map practice games started near the exit (needs --exit-hint; logged as tier8)")
     p.add_argument("--packs", action="store_true", help="also practise on the community map packs in doomai.realmaps (counts toward --freedoom-share, logged as tier7)")
     p.add_argument("--real-skill-p", type=float, nargs=3, default=None, help="chance of skill 1, 2 and 3 on real maps in practice (default 0.1 0.2 0.7)")
-    p.add_argument("--freedoom-ticks", type=int, default=4200, help="tick cap for practice games on real Freedoom maps")
     p.add_argument("--aim-mask", action="store_true", help="fire only when an enemy is near the crosshair (needs --fire-mask)")
     p.add_argument("--use-release", action="store_true", help="long USE cooldown only after pressing at a door; elsewhere just one decision to release (needed for exit switches)")
     p.add_argument("--complex-share", type=float, default=0.0, help="share of tier-4 practice levels built as the complex variant (logged as tier6 / t4c); live-adjustable via complex_share in tier_weights.json")
@@ -425,8 +454,11 @@ def main(argv=None) -> None:
         writer.add_custom_scalars(LAYOUT)
         writer.add_text("guide", GUIDE, 0)
 
-    net = DoomNet(slots=args.slots, crumbs=args.crumbs, mapping=args.map, weapon=args.weapon, space=args.space).to(device)
-    (run_dir / "config.json").write_text(json.dumps({"slots": args.slots, "hidden": net.hidden, "fire_mask": args.fire_mask, "entity_range": args.entity_range, "crumbs": args.crumbs, "map": args.map, "weapon": args.weapon, "space": args.space, "use_release": args.use_release, "aim_mask": args.aim_mask}))
+    config = {"slots": args.slots, "hidden": 256, "fire_mask": args.fire_mask, "entity_range": args.entity_range, "crumbs": args.crumbs, "map": args.map,
+              "weapon": args.weapon, "space": args.space, "use_release": args.use_release, "aim_mask": args.aim_mask,
+              "coarse_map": args.coarse_map, "memo": args.memo, "clock": args.clock, "ent_vel": args.ent_vel, "teleport": args.teleport}
+    net = DoomNet.from_config(config).to(device)
+    (run_dir / "config.json").write_text(json.dumps(config))
 
     def batch(observations: list) -> dict:
         arrays = stack(observations)
@@ -459,9 +491,15 @@ def main(argv=None) -> None:
     elif args.init:
         state = torch.load(args.init, map_location=device, weights_only=False)
         missing, unexpected = net.load_state_dict(state["model"] if "model" in state else state, strict=False)
-        if unexpected or any(not k.startswith(("slot_", "crumb_", "map_", "weapon.", "space_")) for k in missing):
+        if unexpected or any(not k.startswith(NEW_BRANCH_PREFIXES) for k in missing):
             raise RuntimeError(f"--init mismatch: missing {missing}, unexpected {unexpected}")
         print(f"initialised from {args.init}; new parameters: {missing}", flush=True)
+        if isinstance(state, dict) and "optimizer" in state:
+            carry_over(net, opt, state, set(missing))
+            ret_norm.mean, ret_norm.var, ret_norm.count = state["ret_norm"]
+            for i, d in enumerate(state.get("difficulty", [])):
+                difficulty[i] = d
+            print("  kept the checkpoint's Adam moments, return scale and difficulty", flush=True)
 
     map_dir = str(run_dir / "levels")
     Path(map_dir).mkdir(parents=True, exist_ok=True)
@@ -469,9 +507,9 @@ def main(argv=None) -> None:
         stale.unlink(missing_ok=True)
     workers = Workers(args.workers, args.envs_per_worker, difficulty, weights, args.seed * 1000, map_dir,
                       reward={"subgoal": args.subgoal, "exit_hint": args.exit_hint}, hard_share=args.hard_share, freedoom_share=args.freedoom_share,
-                      entity_range=args.entity_range, mapping=args.map, complex_share=complex_share,
-                      practice={"mechanics_share": args.mechanics_share, "tier4_ammo": args.tier4_ammo, "freedoom_ticks": args.freedoom_ticks,
-                                "packs": args.packs, "real_skill_p": args.real_skill_p})
+                      tracker_cfg=config, complex_share=complex_share,
+                      practice={"mechanics_share": args.mechanics_share, "tier4_ammo": args.tier4_ammo,
+                                "packs": args.packs, "real_skill_p": args.real_skill_p, "near_exit": args.near_exit})
     W, P = args.workers, args.envs_per_worker
     B, T, L = W * P, args.rollout, args.chunk
     n_chunks = T // L
@@ -490,13 +528,15 @@ def main(argv=None) -> None:
     done_np = np.zeros((T, B), np.float32)
     boot_np = np.zeros((T, B), np.float32)  # gamma * V(last observation) where the tick cap cut an episode
 
-    tier_hist = {t: deque(maxlen=100) for t in range(1, TIER_COUNT + 4)}
+    tier_hist = {t: deque(maxlen=100) for t in range(1, TIER_COUNT + 5)}
     recent = deque(maxlen=200)
     skipped, restarts_total = 0, 0
     start = time.time()
     deadline = start + args.hours * 3600
 
     ent_coef = float(ck.get("ent_coef", args.ent)) if args.resume else args.ent
+    if args.init and not args.resume and isinstance(state, dict) and "ent_coef" in state:
+        ent_coef = float(state["ent_coef"])
     mix_seen = None
     evaluator = None
     while time.time() < deadline and (not args.max_updates or update < args.max_updates):
@@ -739,7 +779,7 @@ def main(argv=None) -> None:
         w.add_scalar("ref/ev_low", 0.5, update)
         w.add_scalar("ppo/return_std", ret_norm.std, update)
         w.add_scalar("health/worker_restarts", restarts_total, update)
-        for tier in range(1, TIER_COUNT + 4):
+        for tier in range(1, TIER_COUNT + 5):
             hist = list(tier_hist[tier])
             if tier <= TIER_COUNT and weights[tier - 1] > 0:
                 w.add_scalar(f"curriculum/difficulty_t{tier}", difficulty[tier - 1], update)
@@ -760,8 +800,9 @@ def main(argv=None) -> None:
                 (f"t{t}:exit={np.mean([s['exit'] for s in tier_hist[t]]):.2f}/d={difficulty[t-1]:.1f}" if t <= TIER_COUNT
                  else f"freedoom:exit={np.mean([s['exit'] for s in tier_hist[t]]):.2f}/areas={np.mean([s['sectors'] for s in tier_hist[t]]):.0f}" if t == TIER_COUNT + 1
                  else f"t4c:exit={np.mean([s['exit'] for s in tier_hist[t]]):.2f}/keys={np.mean([s['keys'] for s in tier_hist[t]]):.1f}/dead={np.mean([s['dead'] for s in tier_hist[t]]):.2f}" if t == TIER_COUNT + 2
-                 else f"packs:exit={np.mean([s['exit'] for s in tier_hist[t]]):.2f}/areas={np.mean([s['sectors'] for s in tier_hist[t]]):.0f}/dead={np.mean([s['dead'] for s in tier_hist[t]]):.2f}")
-                for t in list(args.tiers) + [TIER_COUNT + 1, TIER_COUNT + 2, TIER_COUNT + 3] if tier_hist[t]
+                 else f"packs:exit={np.mean([s['exit'] for s in tier_hist[t]]):.2f}/areas={np.mean([s['sectors'] for s in tier_hist[t]]):.0f}/dead={np.mean([s['dead'] for s in tier_hist[t]]):.2f}" if t == TIER_COUNT + 3
+                 else f"near:exit={np.mean([s['exit'] for s in tier_hist[t]]):.2f}/dead={np.mean([s['dead'] for s in tier_hist[t]]):.2f}")
+                for t in list(args.tiers) + [TIER_COUNT + 1, TIER_COUNT + 2, TIER_COUNT + 3, TIER_COUNT + 4] if tier_hist[t]
             )
             print(
                 f"[{elapsed/60:6.1f} min] update {update} steps {total_steps} {sps:5.0f}/s "

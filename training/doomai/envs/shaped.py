@@ -16,6 +16,8 @@ import vizdoom as vd
 from doom_env import spaces as S
 from doom_env.wrapper import DoomEnv
 
+from doomai.envs.exithint import held_colours
+
 REWARD = {
     "exit": 25.0,
     "exit_health_bonus": 2.0,
@@ -29,8 +31,10 @@ REWARD = {
     "kill": 1.0,
     "damage_dealt": 0.005,
     "damage_taken": -0.03,  # was -0.01: losing all 100 health cost less than one kill paid
-    "death": -2.0,
-    "death_early": -10.0,  # was -3: a quick violent death still paid +11.6 a game on real maps
+    # Flat: a penalty that shrank with the time left paid about +0.002 per decision for putting death off,
+    # so on real maps the policy learned to hesitate (forward moves 76% -> 40%) and died just as often.
+    "death": -12.0,
+    "death_early": 0.0,  # extra penalty scaled by the share of time left; keep 0 so delay earns nothing
     "ammo_used": -0.02,
     # At most 0.009 per HP even at zero health (x3 need boost), below the 0.01 per HP that damage costs,
     # so taking damage and then healing never pays.
@@ -50,6 +54,8 @@ REWARD = {
     "new_cell_exit_boost": 3.0,
 }
 
+NEAR_EXIT = (300.0, 4000.0)  # practice near-exit starts: walking distance to the exit, drawn uniformly
+NEAR_EXIT_PICK = 5  # choose among this many spots closest to the drawn distance
 DOOR_OPEN_GAP = 56.0
 CELL = 64.0
 GATE_OPEN = -1  # same pseudo lock number as doomai.envs.subgoals: a switch-opened gate is open
@@ -111,7 +117,10 @@ class SectorLocator:
 
 
 class ShapedDoomEnv(DoomEnv):
-    def __init__(self, *args, reward: dict | None = None, subgoal_grid: str | None = None, **kwargs):
+    def __init__(self, *args, reward: dict | None = None, subgoal_grid: str | None = None, auto_ticks: bool = False, **kwargs):
+        """auto_ticks (real maps): replace episode_ticks with a cap sized to the map's route to the exit
+        (ExitHint.ticks, or TICKS_NO_ROUTE when the map has no hint); a practice start near the exit gets a
+        cap sized to the walk left from there. Every real-map caller sets it; there is no fixed real-map cap."""
         super().__init__(*args, **kwargs)
         self.reward_cfg = dict(REWARD, **(reward or {}))
         self._locator: SectorLocator | None = None
@@ -121,19 +130,35 @@ class ShapedDoomEnv(DoomEnv):
 
             self._subgoals = Subgoals(subgoal_grid)
         self._hint = None
-        if not subgoal_grid and self.reward_cfg["exit_hint"] > 0:
+        if not subgoal_grid and (self.reward_cfg["exit_hint"] > 0 or auto_ticks):
             from doomai.envs.exithint import ExitHint
 
             try:
-                self._hint = ExitHint(self.wad, self.map_name)
+                import doom_env.wrapper as wrapper
+
+                self._hint = ExitHint(self.wad, self.map_name, skill=wrapper.SKILL)
             except (ValueError, KeyError, IndexError, struct.error):
                 self._hint = None
         self._hint_phi = None
+        self.auto_ticks = bool(auto_ticks and self._hint is not None)
+        if self.auto_ticks:
+            self._set_ticks(self._hint.ticks())
+        elif auto_ticks:  # no exit hint for this map (not Doom binary format): the cap for a map with no known route
+            from doomai.envs.exithint import TICKS_NO_ROUTE
 
-    def _hint_potential(self, st) -> float | None:
+            self._set_ticks(TICKS_NO_ROUTE)
+        self.map_ticks = self.episode_ticks
+        self.near_exit_p = 0.0  # practice: chance a reset starts near the exit (needs the exit hint)
+        self.start_dist = -1.0
+
+    def _set_ticks(self, ticks: int) -> None:
+        self.episode_ticks = int(ticks)
+        self._game.set_episode_timeout(self.episode_ticks)
+
+    def _hint_potential(self, st, keys) -> float | None:
         if self._hint is None:
             return None
-        return self._hint.potential(self._locator.locate(st["x"], st["y"]), st["x"], st["y"])
+        return self._hint.potential(self._locator.locate(st["x"], st["y"]), st["x"], st["y"], held_colours(keys))
 
     def _opened_locks(self) -> set[int]:
         opened = {int(lock) for lock in self._door[self._opened] if lock > 0}
@@ -146,10 +171,69 @@ class ShapedDoomEnv(DoomEnv):
             return 0.0
         return self._subgoals.potential(st["x"], st["y"], vitals, self._opened_locks())
 
+    def _near_exit_start(self) -> float:
+        """Practice only (real maps): move the player to a pickup or start spot about NEAR_EXIT units of
+        walking from the exit, first collecting a random subset of the map's keys by stepping onto them,
+        so the start can lie past a locked door. Returns the walking distance left, or -1 if not moved."""
+        hint = self._hint
+        if hint is None or not hint.keys and not hint.things:
+            return -1.0
+        rng = self.np_random
+        colours = sorted({c for c, _x, _y in hint.keys})
+        want = sum(c for c in colours if rng.random() < 0.5)
+        g = self._game
+        noop = self._to_buttons(np.zeros(9, np.int8))
+        fwd, back = np.zeros(9, np.int8), np.zeros(9, np.int8)
+        fwd[0], back[1] = 1, 1
+        g.make_action(noop, 1)  # the first tic after a new episode does not pick things up
+        taken = set()
+        for c, kx, ky in hint.keys:
+            if c & want and c not in taken:
+                taken.add(c)
+                g.send_game_command(f"warp {kx:.0f} {ky:.0f}")
+                g.make_action(self._to_buttons(fwd), 2)  # touching happens when moving
+                g.make_action(self._to_buttons(back), 2)
+        if g.is_episode_finished():
+            return -1.0
+        # Some pickups fail (a key on a ledge or in a closed cage): plan with the keys actually held.
+        held = held_colours(self._observe(g.get_state())["vitals"][KEY_SLICE])
+        pts = []
+        for x, y in hint.things:
+            phi = hint.potential(self._locator.locate(x, y), x, y, held)
+            if phi is not None:
+                pts.append((x, y, -phi))
+        if not pts:
+            return -1.0
+        target = rng.uniform(*NEAR_EXIT)
+        pts.sort(key=lambda p: abs(p[2] - target))
+        x, y, d = pts[int(rng.integers(min(NEAR_EXIT_PICK, len(pts))))]
+        g.send_game_command(f"warp {x:.0f} {y:.0f}")
+        g.make_action(noop, 2)
+        return float(d)
+
     def reset(self, *, seed=None, options=None):
+        if self.auto_ticks and self.episode_ticks != self.map_ticks:
+            self._set_ticks(self.map_ticks)  # undo a near-exit cap from the last game
         obs, info = super().reset(seed=seed, options=options)
         if self._locator is None:
             self._locator = SectorLocator(self.sector_polygons())
+        self.start_dist = -1.0
+        if self.near_exit_p > 0 and self.np_random.random() < self.near_exit_p:
+            self.start_dist = self._near_exit_start()
+            if self.start_dist >= 0 and self.auto_ticks:
+                from doomai.envs.exithint import TICKS_NEAR_MIN
+
+                self._set_ticks(min(self.map_ticks, self._hint.ticks(self.start_dist, low=TICKS_NEAR_MIN)))
+            if self._game.is_episode_finished():
+                # The warps ended the game (died on a key spot, or touching a key crossed an exit line): play this
+                # game from the normal start instead, or the next step() would raise and restart the whole worker.
+                self.start_dist = -1.0
+                if self.auto_ticks:
+                    self._set_ticks(self.map_ticks)
+                obs, info = super().reset(seed=None, options=options)
+            elif self.start_dist >= 0:
+                obs = self._observe(self._game.get_state())
+                info = self._info()
         st = self.privileged_state()
         self._door = st["door_lock"].copy()
         self._opened = (self._door >= 0) & (st["sector_ceiling"] - st["sector_floor"] >= DOOR_OPEN_GAP)
@@ -185,7 +269,7 @@ class ShapedDoomEnv(DoomEnv):
         self.episode_terms = {}
         self.episode_steps = 0
         self._phi = self._potential(st, obs["vitals"])
-        self._hint_phi = self._hint_potential(st)
+        self._hint_phi = self._hint_potential(st, obs["vitals"][KEY_SLICE])
         self._stage = (self._subgoals.stage(obs["vitals"], self._opened_locks()) if self._subgoals is not None and self._subgoals.stages else -1)
         return obs, info
 
@@ -318,7 +402,7 @@ class ShapedDoomEnv(DoomEnv):
                 self._stage = stage
 
         if self._hint is not None and not st["finished"]:
-            phi = self._hint_potential(st)
+            phi = self._hint_potential(st, keys)
             if phi is not None and self._hint_phi is not None:
                 terms["exit_hint"] = float(np.clip(cfg["exit_hint"] * (phi - self._hint_phi) / CELL, -1.0, 1.0))
             self._hint_phi = phi
@@ -375,6 +459,7 @@ class ShapedDoomEnv(DoomEnv):
                 "weapons_owned": float(weapons),
                 "end_stall": float(self._stall),
                 "since_progress": float(self.episode_steps - self._diag["last_progress_step"]),
+                "start_dist": float(self.start_dist),
                 **{k: float(v) for k, v in self._diag.items() if k != "last_progress_step"},
             }
         return obs, float(sum(terms.values())), terminated, truncated, info

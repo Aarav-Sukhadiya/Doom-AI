@@ -8,287 +8,462 @@
 .viz-root {
   color-scheme: light;
   --surface-0: #f4f4f2; --surface-1: #ffffff; --border: #e2e2de;
-  --text-primary: #191919; --text-secondary: #666666; --grid: #ececea;
-  --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600; --s5: #ee7fac; --s6: #008a17;
-  --band: rgba(0, 138, 23, 0.10); --good: #008a17; --warn: #b26b00; --bad: #c62828;
+  --text-primary: #191919; --text-secondary: #666666; --grid: #ececea; --axis: #c2c2c2;
+  --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600; --s5: #ee7fac; --s6: #008a17; --s7: #6a4ce2;
+  --band: rgba(0, 138, 23, 0.10); --good: #0aac23; --warn: #fbb315; --bad: #dc3c3d;
+  --ok-text: #006c10; --low-text: #8a5a00; --bad-text: #b3261e;
 }
 @media (prefers-color-scheme: dark) {
   :root:where(:not([data-theme="light"])) .viz-root {
     color-scheme: dark;
     --surface-0: #111111; --surface-1: #191919; --border: #2c2c2c;
-    --text-primary: #efefef; --text-secondary: #9c9c9c; --grid: #262626;
-    --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05; --s5: #e24d8b; --s6: #0aac23;
-    --band: rgba(10, 172, 35, 0.14); --good: #0aac23; --warn: #d28e05; --bad: #eb6263;
+    --text-primary: #efefef; --text-secondary: #9c9c9c; --grid: #262626; --axis: #474747;
+    --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05; --s5: #e24d8b; --s6: #0aac23; --s7: #9887ef;
+    --band: rgba(10, 172, 35, 0.14); --good: #0aac23; --warn: #fbb315; --bad: #dc3c3d;
+    --ok-text: #53c556; --low-text: #fbb315; --bad-text: #eb6263;
   }
 }
+:root[data-theme="dark"] .viz-root {
+  color-scheme: dark;
+  --surface-0: #111111; --surface-1: #191919; --border: #2c2c2c;
+  --text-primary: #efefef; --text-secondary: #9c9c9c; --grid: #262626; --axis: #474747;
+  --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05; --s5: #e24d8b; --s6: #0aac23; --s7: #9887ef;
+  --band: rgba(10, 172, 35, 0.14); --good: #0aac23; --warn: #fbb315; --bad: #dc3c3d;
+  --ok-text: #53c556; --low-text: #fbb315; --bad-text: #eb6263;
+}
 * { box-sizing: border-box; }
-body { margin: 0; font: 14px/1.45 system-ui, sans-serif; }
-.viz-root { background: var(--surface-0); color: var(--text-primary); min-height: 100vh; padding: 24px; }
-header { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 8px; margin-bottom: 18px; }
+body { margin: 0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; background: #f4f4f2; }
+@media (prefers-color-scheme: dark) { body { background: #111111; } }
+.viz-root { background: var(--surface-0); color: var(--text-primary); min-height: 100vh; padding: 24px; max-width: 1500px; margin: 0 auto; }
+header { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
 h1 { font-size: 20px; margin: 0; font-weight: 600; }
 h2 { font-size: 14px; margin: 0 0 2px; font-weight: 600; }
 .sub { color: var(--text-secondary); font-size: 12.5px; }
-.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 16px; }
-.tile, .card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }
-.tile .v { font-size: 26px; font-weight: 600; font-variant-numeric: tabular-nums; margin-top: 2px; }
+.filters { display: flex; flex-wrap: wrap; gap: 18px; align-items: center; margin-bottom: 16px; font-size: 12.5px; color: var(--text-secondary); }
+.seg { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; margin-left: 6px; background: var(--surface-1); }
+.seg button { font: inherit; color: var(--text-primary); background: none; border: 0; padding: 4px 10px; cursor: pointer; }
+.seg button + button { border-left: 1px solid var(--border); }
+.seg button[aria-pressed="true"] { font-weight: 600; background: var(--grid); }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-bottom: 8px; }
+.tile, .card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; min-width: 0; }
+.tile .v { font-size: 26px; font-weight: 600; margin-top: 2px; }
 .tile .k { color: var(--text-secondary); font-size: 12.5px; }
-.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(480px, 1fr)); gap: 16px; margin-bottom: 16px; }
-.legend { display: flex; flex-wrap: wrap; gap: 14px; margin: 6px 0 4px; font-size: 12.5px; color: var(--text-secondary); }
-.legend i { display: inline-block; width: 12px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 5px; }
+.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(480px, 100%), 1fr)); gap: 16px; margin-bottom: 16px; }
+.grid4 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(250px, 100%), 1fr)); gap: 16px; margin-bottom: 16px; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 6px 0 4px; font-size: 12.5px; color: var(--text-secondary); }
+.legend svg { display: inline-block; width: 16px; height: 8px; vertical-align: middle; margin-right: 5px; overflow: visible; }
+.legend i.sq { display: inline-block; width: 10px; height: 10px; border-radius: 2px; vertical-align: middle; margin-right: 5px; }
 .chart { position: relative; }
 svg { display: block; width: 100%; height: auto; overflow: visible; }
 .tip { position: absolute; pointer-events: none; background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px;
   padding: 7px 10px; font-size: 12px; box-shadow: 0 4px 14px rgba(0,0,0,.18); white-space: nowrap; display: none; z-index: 2; }
-.tip b { font-weight: 600; }
-.tip .row { display: flex; gap: 8px; justify-content: space-between; font-variant-numeric: tabular-nums; }
-.tip i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; }
+.tip .row { display: flex; gap: 12px; justify-content: space-between; font-variant-numeric: tabular-nums; }
+.tip .row span:first-child { color: var(--text-secondary); }
+.tip .row b { font-weight: 600; }
+.tip i { display: inline-block; width: 10px; height: 2px; border-radius: 1px; margin-right: 6px; vertical-align: middle; }
+.n { color: var(--text-secondary); font-weight: 400; }
 table { width: 100%; border-collapse: collapse; font-size: 12.5px; font-variant-numeric: tabular-nums; }
 th, td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--border); }
 th { color: var(--text-secondary); font-weight: 500; }
+td.num, th.num { text-align: right; }
 .status { font-weight: 600; }
-.ok { color: var(--good); } .low { color: var(--warn); } .high { color: var(--bad); }
+.ok { color: var(--ok-text); } .low { color: var(--low-text); } .high { color: var(--bad-text); }
 .note { color: var(--text-secondary); font-size: 12.5px; margin-top: 6px; }
 .section { font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--text-secondary); margin: 22px 0 10px; }
-.bars { display: grid; gap: 8px; margin-top: 10px; }
-.bar-row { display: grid; grid-template-columns: 130px 1fr 110px; align-items: center; gap: 10px; font-size: 12.5px; }
-.bar-track { display: flex; height: 16px; border-radius: 4px; overflow: hidden; background: var(--grid); gap: 2px; }
+.bars { display: grid; gap: 7px; margin-top: 10px; }
+.bar-row { display: grid; grid-template-columns: 150px 1fr 240px; align-items: center; gap: 10px; font-size: 12.5px; }
+.bar-row.sub-row span:first-child { padding-left: 14px; color: var(--text-secondary); }
+.bar-track { display: flex; height: 14px; border-radius: 4px; overflow: hidden; background: var(--grid); gap: 2px; }
 .bar-track span { display: block; height: 100%; }
-.bar-val { color: var(--text-secondary); font-variant-numeric: tabular-nums; text-align: right; }
-td.num, th.num { text-align: right; }
-.legend i.sq { width: 10px; height: 10px; border-radius: 2px; }
+.bar-val { color: var(--text-secondary); font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+.gap { height: 4px; }
+.terms { display: grid; grid-template-columns: 150px 1fr 150px; gap: 4px 10px; align-items: center; font-size: 12.5px; margin-top: 10px; }
+.terms .vals { color: var(--text-secondary); font-variant-numeric: tabular-nums; text-align: right; }
+.terms .track { position: relative; height: 18px; }
+.terms .zero { position: absolute; left: 50%; top: -2px; bottom: -2px; width: 1px; background: var(--axis); }
+.terms .b { position: absolute; height: 6px; }
+.cells { display: grid; gap: 3px; font-size: 12px; overflow-x: auto; }
+.cell { border-radius: 4px; padding: 3px 0; text-align: center; color: #fff; font-weight: 600; font-variant-numeric: tabular-nums; cursor: default; }
+.cell.Exit { background: var(--good); color: #0b0b0b; } .cell.Died { background: var(--bad); } .cell.Out { background: var(--warn); color: #0b0b0b; }
+.maplabel { color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mini .v { font-size: 22px; font-weight: 600; }
+@media (max-width: 640px) {
+  .viz-root { padding: 16px; }
+  .bar-row { grid-template-columns: 100px 1fr; } .bar-row .bar-val { grid-column: 1 / -1; text-align: left; }
+  .terms { grid-template-columns: 110px 1fr; } .terms .vals { grid-column: 1 / -1; text-align: left; }
+}
 </style>
 </head>
 <body>
 <div class="viz-root">
   <header>
     <div><h1 id="title">Doom-AI training</h1><div class="sub" id="subtitle">loading</div></div>
-    <div class="sub"><a href="real.html" style="color: var(--s1)">Real-maps dashboard</a> · <span id="updated"></span></div>
+    <div class="sub" id="updated"></div>
   </header>
+  <div class="filters">
+    <span>Real-map skill<span class="seg" id="f-skill"></span></span>
+    <span>Updates<span class="seg" id="f-range"></span></span>
+  </div>
   <div class="tiles" id="tiles"></div>
-  <div class="section">Practice games</div>
+
+  <div class="section">1. Can it finish maps? Practice games, last 100 of each kind</div>
   <div class="grid2">
-    <div class="card"><h2>Practice exit rate per tier</h2><div class="sub">Rolling last 100 games of each tier, by update</div>
-      <div class="legend" id="lg-train"></div><div class="chart" id="c-train"></div></div>
-    <div class="card"><h2>How games end now</h2><div class="sub" id="ends-sub">Last 100 games of each tier</div>
-      <div class="legend" id="lg-ends"></div><div class="bars" id="c-ends"></div></div>
+    <div class="card"><h2>Generated levels: exit rate</h2><div class="sub">Rolling last 100 games per tier, by update</div>
+      <div class="legend" id="lg-gen-exit"></div><div class="chart" id="c-gen-exit"></div></div>
+    <div class="card"><h2>Generated levels: death rate</h2><div class="sub">Same games; the rest ran out of time</div>
+      <div class="legend" id="lg-gen-dead"></div><div class="chart" id="c-gen-dead"></div></div>
   </div>
   <div class="grid2">
-    <div class="card"><h2>Exit rate by how the level ends</h2><div class="sub">Walk-over pad, wall switch (needs USE), and levels with lifts, teleporters and remote switches; all tiers</div>
-      <div class="legend" id="lg-kind"></div><div class="chart" id="c-kind"></div></div>
-    <div class="card"><h2>Why tier 4 games end in death</h2><div class="sub">Share of tier 4 deaths with each cause (one death can have several)</div>
-      <div class="legend" id="lg-death"></div><div class="chart" id="c-death"></div></div>
+    <div class="card"><h2>Real maps: exit rate</h2><div class="sub" id="real-exit-sub">Freedoom and community packs</div>
+      <div class="legend" id="lg-real-exit"></div><div class="chart" id="c-real-exit"></div></div>
+    <div class="card"><h2>Real maps: death rate</h2><div class="sub" id="real-dead-sub">Freedoom and community packs</div>
+      <div class="legend" id="lg-real-dead"></div><div class="chart" id="c-real-dead"></div></div>
   </div>
-  <div class="section">Learner</div>
+  <div class="card" style="margin-bottom:16px"><h2>How games end now</h2><div class="sub" id="ends-sub">Last 100 games of each kind; real maps also split by skill (skill 3 is what the tests use)</div>
+    <div class="legend" id="lg-ends"></div><div class="bars" id="c-ends"></div></div>
+
+  <div class="section">2. Spec test: quick suite at official skill 3, the stand-in for the official score</div>
   <div class="grid2">
-    <div class="card"><h2>Policy change per update (KL)</h2><div class="sub">Shaded band 0.005 to 0.03 is where learning moves at a healthy pace</div>
-      <div class="chart" id="c-kl"></div><div class="note" id="kl-note"></div></div>
+    <div class="card"><h2>Spec score per snapshot</h2><div class="sub" id="spec-sub">5 generated levels per tier plus held-out real maps</div>
+      <div class="chart" id="c-spec"></div></div>
+    <div class="card"><h2>Points per tier</h2><div class="sub">Same snapshots; hover for exits and map counts</div>
+      <div class="legend" id="lg-spec-tier"></div><div class="chart" id="c-spec-tier"></div></div>
+  </div>
+  <div class="card" style="margin-bottom:16px"><h2>Held-out real maps, snapshot by snapshot</h2>
+    <div class="sub">Each cell is one game: E exit, D died, T out of time; the number is areas visited. Hover for details.</div>
+    <div class="legend" id="lg-cells"></div><div id="c-cells"></div></div>
+
+  <div class="section">3. Does it stall instead of progressing on real maps?</div>
+  <div class="grid2">
+    <div class="card"><h2>Real maps: out of time</h2><div class="sub" id="real-to-sub">Share of games that hit the tick cap alive</div>
+      <div class="legend" id="lg-real-to"></div><div class="chart" id="c-real-to"></div></div>
+    <div class="card"><h2>Time since last progress when the game ends</h2><div class="sub">Seconds, mean over real-map games (all skills). Solid: any progress; dashed: new ground</div>
+      <div class="legend" id="lg-stall"></div><div class="chart" id="c-stall"></div></div>
+  </div>
+  <div class="grid2">
+    <div class="card"><h2>Move choices</h2><div class="sub">Share of decisions on the move head, all practice games</div>
+      <div class="legend" id="lg-move"></div><div class="chart" id="c-move"></div></div>
     <div class="card"><h2>Randomness of each action</h2><div class="sub">Entropy as a share of its maximum; near 0% the agent never tries anything else</div>
       <div class="legend" id="lg-rand"></div><div class="chart" id="c-rand"></div></div>
   </div>
-  <div class="grid2">
-    <div class="card"><h2>How much each memory is used</h2><div class="sub" id="mem-sub">What each memory adds to the network, relative to the main inputs</div>
-      <div class="bars" id="c-mem"></div><div class="note">Near 0 means the network ignores that memory.</div></div>
-    <div class="card"><h2>Reward per game by source</h2><div class="sub" id="terms-sub">Where the agent's incentive comes from, per tier</div>
-      <div id="c-terms"></div></div>
-  </div>
-  <div class="section">Spec test (locked levels)</div>
-  <div class="grid2">
-    <div class="card"><h2>Spec test score per snapshot</h2><div class="sub">25 locked levels per tier, tier-weighted; dashed line is the submitted agent (main20 u4200)</div>
-      <div class="chart" id="c-spec"></div></div>
-    <div class="card"><h2>Spec test exit rate per tier</h2><div class="sub">Same snapshots; complex tier 4 and the lifts, switches and teleporters row are reported beside the total</div>
-      <div class="legend" id="lg-specx"></div><div class="chart" id="c-specx"></div></div>
-  </div>
-  <div class="card"><h2>Latest spec test, map by map</h2><div class="sub" id="maps-sub"></div><div id="maps"></div></div>
+
+  <div class="section">4. Where reward comes from on real maps</div>
+  <div class="card" style="margin-bottom:16px"><h2>Reward per game by source</h2><div class="sub" id="terms-sub">Mean over the last 100 games, all skills</div>
+    <div class="legend" id="lg-terms"></div><div id="c-terms"></div></div>
+
+  <div class="section">5. Learner health</div>
+  <div class="grid4" id="health"></div>
 </div>
 <script>
-let RUN = new URLSearchParams(location.search).get("run");
-const SHIPPED_SPEC = 63.58;
-const TIERS = [
-  {key: "tier1_exit", name: "Tier 1 combat", c: "--s1"},
-  {key: "tier2_exit", name: "Tier 2 rooms", c: "--s2"},
-  {key: "tier3_exit", name: "Tier 3 keycard", c: "--s3"},
-  {key: "tier4_exit", name: "Tier 4 gauntlet", c: "--s4"},
-  {key: "complex_exit", name: "Tier 4 complex", c: "--s5"},
-];
-const PRACTICE = [
-  {t: "1", name: "Tier 1 combat", c: "--s1"}, {t: "2", name: "Tier 2 rooms", c: "--s2"}, {t: "3", name: "Tier 3 keycard", c: "--s3"},
-  {t: "4", name: "Tier 4 gauntlet", c: "--s4"}, {t: "6", name: "Tier 4 complex", c: "--s5"},
-];
+const SKILLS = [{k: "all", name: "All skills"}, {k: "3", name: "Skill 3 (official)"}, {k: "12", name: "Skills 1-2"}];
+const RANGES = [{k: "all", name: "Whole run"}, {k: "2000", name: "Last 2000"}];
+const GEN = [{t: "1", name: "Tier 1", short: "T1", c: "--s1"}, {t: "2", name: "Tier 2", short: "T2", c: "--s2"}, {t: "3", name: "Tier 3", short: "T3", c: "--s3"},
+  {t: "4", name: "Tier 4", short: "T4", c: "--s4"}, {t: "6", name: "Tier 4 complex", short: "T4c", c: "--s5"}];
+const REAL = [{t: "5", name: "Freedoom", short: "Freedoom", c: "--s7"}, {t: "7", name: "Community", short: "Community", c: "--s6"}, {t: "8", name: "Started near exit", short: "Near exit", c: "--s3"}];
 const ENDS = [{k: "exit", name: "Exit", c: "--good"}, {k: "dead", name: "Died", c: "--bad"}, {k: "timeout", name: "Out of time", c: "--warn"}];
 const HEADS = [{k: "move", name: "Move", c: "--s1"}, {k: "strafe", name: "Strafe", c: "--s2"}, {k: "turn", name: "Turn", c: "--s3"},
   {k: "attack", name: "Fire", c: "--s4"}, {k: "use", name: "Use", c: "--s5"}];
-const MEMORY = {map_out: "Level map", slot_out: "Landmarks", crumb_out: "Breadcrumbs", space_out: "Room around me"};
-const TIER_LABEL = {"1": "Tier 1", "2": "Tier 2", "3": "Tier 3", "4": "Tier 4", "5": "Freedoom", "6": "Tier 4 complex", "7": "Community maps"};
-const TERM_LABEL = {exit: "Exit", kill: "Kills", damage_dealt: "Damage dealt", subgoal: "Progress hint", key: "Keys", locked_door: "Locked doors",
-  door: "Doors", new_cell: "New ground", new_sector: "New areas", pickup_weapon: "Weapon pickups", pickup_ammo: "Ammo pickups",
-  pickup_health: "Health pickups", exit_hint: "Exit hint (real maps)", death: "Death", damage_taken: "Damage taken", ammo_used: "Ammo used", living: "Time"};
+const TERM_LABEL = {exit: "Exit", exit_hint: "Exit hint", kill: "Kills", damage_dealt: "Damage dealt", new_sector: "New areas", new_cell: "New ground",
+  door: "Doors", key: "Keys", locked_door: "Locked doors", subgoal: "Progress hint", pickup_weapon: "Weapon pickups", pickup_ammo: "Ammo pickups",
+  pickup_health: "Health pickups", pickup_armor: "Armor pickups", dodge: "Dodging", death: "Death", damage_taken: "Damage taken",
+  ammo_used: "Ammo used", living: "Time", futile_use: "Useless USE", cornered: "Cornered", idle_fire: "Idle fire"};
+const DEC_S = 4 / 35;  // one decision is 4 tics
+const state = {skill: "all", range: "all"};
+try {
+  const saved = JSON.parse(localStorage.getItem("doom-dash") || "{}");
+  if (SKILLS.some(o => o.k === saved.skill)) state.skill = saved.skill;
+  if (RANGES.some(o => o.k === saved.range)) state.range = saved.range;
+} catch (e) {}
+let P = null;
+
 const css = n => getComputedStyle(document.querySelector(".viz-root")).getPropertyValue(n).trim();
-const fmt = (v, d = 2) => v == null ? "n/a" : (+v).toFixed(d);
-const pct = v => v == null ? "n/a" : Math.round(v * 100) + "%";
+const esc = s => String(s).replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+const fmt = (v, d = 2) => v == null || isNaN(v) ? "n/a" : (+v).toFixed(d);
+const pct = v => v == null || isNaN(v) ? "n/a" : Math.round(v * 100) + "%";
+const nTxt = n => n == null ? "" : ` <span class="n">n ${Math.round(n)}</span>`;
+const mean = a => { const v = a.filter(x => x != null && !isNaN(x)); return v.length ? v.reduce((s, x) => s + x, 0) / v.length : null; };
 
-function smooth(rows, key, k = 4) {
-  return rows.map((r, i) => {
-    const w = rows.slice(Math.max(0, i - k), i + 1).map(x => x[key]).filter(v => v != null);
-    return w.length ? w.reduce((a, b) => a + b, 0) / w.length : null;
-  });
-}
-
-function lineChart(el, xs, series, opt) {
-  const W = 560, H = 230, m = {l: 44, r: 12, t: 10, b: 28};
-  const iw = W - m.l - m.r, ih = H - m.t - m.b;
-  const ux = [...new Set(xs)].sort((a, b) => a - b);
-  let x0 = Math.min(...xs), x1 = Math.max(...xs);
-  if (x1 === x0) { x0 -= 100; x1 += 100; }
-  else if (opt.dots) { const pad = (x1 - x0) * 0.05; x0 -= pad; x1 += pad; }
-  const xticks = !opt.dots ? [0, 1, 2, 3, 4].map(i => x0 + (x1 - x0) * i / 4)
-    : ux.length <= 8 ? ux : [...new Set([0, 1, 2, 3, 4].map(i => ux[Math.round(i * (ux.length - 1) / 4)]))];
-  const all = series.flatMap(s => s.ys).filter(v => v != null).concat(opt.extra || []);
-  let y0 = opt.y0 ?? Math.min(...all), y1 = opt.y1 ?? Math.max(...all);
-  if (y1 - y0 < 1e-9) { y0 -= 1; y1 += 1; }
-  if (opt.y0 == null) { const pad = (y1 - y0) * 0.08; y0 -= pad; y1 += pad; }
-  const X = v => m.l + (v - x0) / (x1 - x0) * iw, Y = v => m.t + ih - (v - y0) / (y1 - y0) * ih;
-  let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${opt.label}">`;
-  if (opt.band) s += `<rect x="${m.l}" width="${iw}" y="${Y(Math.min(opt.band[1], y1))}" height="${Math.max(0, Y(opt.band[0]) - Y(Math.min(opt.band[1], y1)))}" fill="${css("--band")}"/>`;
-  for (let i = 0; i <= 4; i++) {
-    const v = y0 + (y1 - y0) * i / 4, y = Y(v);
-    s += `<line x1="${m.l}" x2="${W - m.r}" y1="${y}" y2="${y}" stroke="${css("--grid")}"/>`;
-    s += `<text x="${m.l - 6}" y="${y + 4}" text-anchor="end" font-size="11" fill="${css("--text-secondary")}">${opt.yfmt(v)}</text>`;
-  }
-  for (const v of xticks) {
-    s += `<text x="${X(v)}" y="${H - 8}" text-anchor="middle" font-size="11" fill="${css("--text-secondary")}">${opt.dots ? "u" : ""}${Math.round(v)}</text>`;
-  }
-  if (opt.ref != null) s += `<line x1="${m.l}" x2="${W - m.r}" y1="${Y(opt.ref)}" y2="${Y(opt.ref)}" stroke="${css("--text-secondary")}" stroke-dasharray="4 4"/>`;
-  for (const se of series) {
-    let d = "", pen = false;
-    xs.forEach((x, i) => { const v = se.ys[i]; if (v == null) { pen = false; return; } d += (pen ? "L" : "M") + X(x).toFixed(1) + " " + Y(v).toFixed(1); pen = true; });
-    s += `<path d="${d}" fill="none" stroke="${css(se.c)}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
-    if (opt.dots) xs.forEach((x, i) => { if (se.ys[i] != null) s += `<circle cx="${X(x)}" cy="${Y(se.ys[i])}" r="4" fill="${css(se.c)}" stroke="${css("--surface-1")}" stroke-width="2"/>`; });
-  }
-  s += `<line class="xh" x1="0" x2="0" y1="${m.t}" y2="${m.t + ih}" stroke="${css("--text-secondary")}" stroke-width="1" visibility="hidden"/>`;
-  s += `<rect x="${m.l}" y="${m.t}" width="${iw}" height="${ih}" fill="transparent"/></svg><div class="tip"></div>`;
-  el.innerHTML = s;
-  const svg = el.querySelector("svg"), tip = el.querySelector(".tip"), xh = el.querySelector(".xh");
-  svg.addEventListener("mousemove", e => {
-    const r = svg.getBoundingClientRect(), px = (e.clientX - r.left) / r.width * W;
-    let best = 0; xs.forEach((x, i) => { if (Math.abs(X(x) - px) < Math.abs(X(xs[best]) - px)) best = i; });
-    xh.setAttribute("x1", X(xs[best])); xh.setAttribute("x2", X(xs[best])); xh.setAttribute("visibility", "visible");
-    tip.innerHTML = `<b>${opt.xname(best)}</b>` + series.map(se => `<div class="row"><span><i style="background:${css(se.c)}"></i>${se.name}</span><span>${opt.yfmt(se.ys[best], true)}</span></div>`).join("");
-    tip.style.display = "block";
-    const left = (X(xs[best]) / W) * r.width;
-    tip.style.left = (left > r.width * 0.6 ? left - tip.offsetWidth - 12 : left + 12) + "px";
-    tip.style.top = "10px";
-  });
-  svg.addEventListener("mouseleave", () => { tip.style.display = "none"; xh.setAttribute("visibility", "hidden"); });
+function segmented(id, opts, key) {
+  const el = document.getElementById(id);
+  el.innerHTML = opts.map(o => `<button type="button" data-k="${o.k}" aria-pressed="${state[key] === o.k}">${esc(o.name)}</button>`).join("");
+  el.querySelectorAll("button").forEach(b => b.addEventListener("click", () => {
+    state[key] = b.dataset.k;
+    try { localStorage.setItem("doom-dash", JSON.stringify(state)); } catch (e) {}
+    segmented(id, opts, key);
+    if (P) render(P);
+  }));
 }
 
 function legend(id, items, square = false) {
-  document.getElementById(id).innerHTML = items.map(t => `<span><i class="${square ? "sq" : ""}" style="background:${css(t.c)}"></i>${t.name}</span>`).join("");
+  document.getElementById(id).innerHTML = items.map(t => square
+    ? `<span><i class="sq" style="background:${css(t.c)}"></i>${esc(t.name)}</span>`
+    : `<span><svg viewBox="0 0 16 8"><line x1="1" x2="15" y1="4" y2="4" stroke="${css(t.c)}" stroke-width="2" stroke-linecap="round" ${t.dash ? 'stroke-dasharray="3 3"' : ""}/></svg>${esc(t.name)}</span>`).join("");
 }
 
-function stackedBars(el, rows) {
-  el.innerHTML = rows.map(r => {
-    const parts = ENDS.map(e => ({...e, v: r.s[e.k] || 0})).filter(e => e.v > 0);
-    const title = ENDS.map(e => `${e.name} ${pct(r.s[e.k] || 0)}`).join(", ");
-    return `<div class="bar-row" title="${r.label}: ${title}"><span>${r.label}</span><div class="bar-track">` +
-      parts.map(e => `<span style="width:${(100 * e.v).toFixed(1)}%;background:${css(e.c)}"></span>`).join("") +
-      `</div><span class="bar-val">${pct(r.s.exit)} exit, ${pct(r.s.dead)} die</span></div>`;
-  }).join("");
+function empty(id, text) { document.getElementById(id).innerHTML = `<div class="note">${esc(text)}</div>`; }
+
+// Line chart. series: {name, short, c, dash, ys, ns}. opt: {y0, y1, band, ref, dots, H, endLabels, yfmt, xname, label}.
+function lineChart(el, xs, series, opt) {
+  const W = opt.W || 560, H = opt.H || 230, lw = opt.endLabels ? 78 : 12, m = {l: 44, r: lw, t: 10, b: 26};
+  const iw = W - m.l - m.r, ih = H - m.t - m.b;
+  const ux = [...new Set(xs)].sort((a, b) => a - b);
+  let x0 = Math.min(...xs), x1 = Math.max(...xs);
+  if (x1 === x0) { x0 -= 100; x1 += 100; } else if (opt.dots) { const pad = (x1 - x0) * 0.04; x0 -= pad; x1 += pad; }
+  const xticks = !opt.dots ? [0, 1, 2, 3, 4].map(i => x0 + (x1 - x0) * i / 4)
+    : ux.length <= 6 ? ux : [...new Set([0, 1, 2, 3, 4].map(i => ux[Math.round(i * (ux.length - 1) / 4)]))];
+  const all = series.flatMap(s => s.ys).filter(v => v != null && !isNaN(v)).concat(opt.extra || []);
+  let y0 = opt.y0 ?? (all.length ? Math.min(...all) : 0), y1 = opt.y1 ?? (all.length ? Math.max(...all) : 1);
+  if (y1 - y0 < 1e-9) { y0 -= 1; y1 += 1; }
+  if (opt.y1 == null) y1 += (y1 - y0) * 0.08;
+  if (opt.y0 == null) y0 -= (y1 - y0) * 0.08;
+  const X = v => m.l + (v - x0) / (x1 - x0) * iw, Y = v => m.t + ih - (Math.max(y0, Math.min(y1, v)) - y0) / (y1 - y0) * ih;
+  const sec = css("--text-secondary");
+  let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(opt.label)}">`;
+  if (opt.band) s += `<rect x="${m.l}" width="${iw}" y="${Y(opt.band[1])}" height="${Math.max(0, Y(opt.band[0]) - Y(opt.band[1]))}" fill="${css("--band")}"/>`;
+  const ny = H < 160 ? 2 : 4;
+  for (let i = 0; i <= ny; i++) {
+    const v = y0 + (y1 - y0) * i / ny, y = Y(v);
+    s += `<line x1="${m.l}" x2="${m.l + iw}" y1="${y}" y2="${y}" stroke="${css(i ? "--grid" : "--axis")}"/>`;
+    s += `<text x="${m.l - 6}" y="${y + 4}" text-anchor="end" font-size="11" fill="${sec}">${opt.yfmt(v)}</text>`;
+  }
+  for (const v of xticks) s += `<text x="${X(v)}" y="${H - 7}" text-anchor="middle" font-size="11" fill="${sec}">${opt.dots ? "u" : ""}${Math.round(v)}</text>`;
+  if (opt.ref != null) s += `<line x1="${m.l}" x2="${m.l + iw}" y1="${Y(opt.ref)}" y2="${Y(opt.ref)}" stroke="${sec}" stroke-dasharray="4 4"/>`;
+  const ends = [];
+  for (const se of series) {
+    let d = "", pen = false, lastI = -1;
+    xs.forEach((x, i) => { const v = se.ys[i]; if (v == null || isNaN(v)) { pen = false; return; } d += (pen ? "L" : "M") + X(x).toFixed(1) + " " + Y(v).toFixed(1); pen = true; lastI = i; });
+    s += `<path d="${d}" fill="none" stroke="${css(se.c)}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" ${se.dash ? 'stroke-dasharray="5 4"' : ""}/>`;
+    const lone = xs.map((x, i) => se.ys[i] != null && (i === 0 || se.ys[i - 1] == null) && (i === xs.length - 1 || se.ys[i + 1] == null));
+    xs.forEach((x, i) => { if (se.ys[i] != null && (opt.dots || lone[i])) s += `<circle cx="${X(x)}" cy="${Y(se.ys[i])}" r="4" fill="${css(se.c)}" stroke="${css("--surface-1")}" stroke-width="2"/>`; });
+    if (lastI >= 0) ends.push({y: Y(se.ys[lastI]), text: `${se.short || se.name} ${opt.yfmt(se.ys[lastI])}`});
+  }
+  if (opt.endLabels) {
+    ends.sort((a, b) => a.y - b.y);
+    for (let i = 1; i < ends.length; i++) ends[i].y = Math.max(ends[i].y, ends[i - 1].y + 12);
+    const over = ends.length ? ends[ends.length - 1].y - (m.t + ih) : 0;
+    if (over > 0) ends.forEach(e => e.y -= over);
+    for (const e of ends) s += `<text x="${m.l + iw + 6}" y="${e.y + 4}" font-size="11" fill="${sec}">${esc(e.text)}</text>`;
+  }
+  s += `<line class="xh" x1="0" x2="0" y1="${m.t}" y2="${m.t + ih}" stroke="${sec}" stroke-width="1" visibility="hidden"/>`;
+  s += `<rect x="${m.l}" y="${m.t}" width="${iw}" height="${ih}" fill="transparent"/></svg><div class="tip"></div>`;
+  el.innerHTML = s;
+  const svg = el.querySelector("svg"), tip = el.querySelector(".tip"), xh = el.querySelector(".xh");
+  svg.addEventListener("pointermove", e => {
+    const r = svg.getBoundingClientRect(), px = (e.clientX - r.left) / r.width * W;
+    let best = 0; xs.forEach((x, i) => { if (Math.abs(X(x) - px) < Math.abs(X(xs[best]) - px)) best = i; });
+    xh.setAttribute("x1", X(xs[best])); xh.setAttribute("x2", X(xs[best])); xh.setAttribute("visibility", "visible");
+    tip.innerHTML = `<div>${esc(opt.xname(best))}</div>` + series.map(se => `<div class="row"><span><i style="background:${css(se.c)}"></i>${esc(se.name)}</span><span><b>${opt.yfmt(se.ys[best])}</b>${se.ns ? nTxt(se.ns[best]) : ""}</span></div>`).join("");
+    tip.style.display = "block";
+    const left = (X(xs[best]) / W) * r.width;
+    tip.style.left = (left > r.width * 0.55 ? left - tip.offsetWidth - 12 : left + 12) + "px";
+    tip.style.top = "8px";
+  });
+  svg.addEventListener("pointerleave", () => { tip.style.display = "none"; xh.setAttribute("visibility", "hidden"); });
 }
 
-async function draw() {
-  const p = await (await fetch("progress.json?" + Date.now())).json();
-  RUN = new URLSearchParams(location.search).get("run") || p.run || "main21";
-  const train = (p.training || []).filter(r => r.run === RUN);
-  const spec = (p.spec_scores || []).filter(r => r.snapshot.startsWith(RUN + "/"))
-    .map(r => ({...r, update: +r.snapshot.split("_u")[1]})).sort((a, b) => a.update - b.update);
-  const last = train[train.length - 1] || {};
+// Rate for real-map tier t (5 Freedoom, 7 community) in one diag row, for the chosen skill slice. Returns {v, n}.
+function realStat(r, t, m, skill) {
+  if (skill === "all") return {v: r[`t${t}_${m}`], n: r[`t${t}_games`]};
+  let n = 0, e = 0, d = 0;
+  for (const k of skill === "3" ? [3] : [1, 2]) {
+    const g = r[`t${t}_s${k}_games`];
+    if (!g) continue;
+    n += g; e += g * (r[`t${t}_s${k}_exit`] || 0); d += g * (r[`t${t}_s${k}_dead`] || 0);
+  }
+  if (!n) return {v: null, n: null};
+  return {v: m === "exit" ? e / n : m === "dead" ? d / n : Math.max(0, 1 - (e + d) / n), n};
+}
+
+function realLatest(tiers, skill) {
+  // Freedoom and community pooled, games-weighted, from the newest diag row.
+  let n = 0, e = 0, d = 0;
+  for (const t of ["5", "7"]) {  // not 8: near-exit starts would inflate the headline
+    const s = tiers[t];
+    if (!s) continue;
+    const parts = skill === "all" ? [{games: s.games, exit: s.exit, dead: s.dead}]
+      : Object.entries(s.by_skill || {}).filter(([k]) => skill === "3" ? +k === 3 : +k < 3).map(([, b]) => b);
+    for (const b of parts) { n += b.games || 0; e += (b.games || 0) * (b.exit || 0); d += (b.games || 0) * (b.dead || 0); }
+  }
+  return n ? {exit: e / n, dead: d / n, n} : null;
+}
+
+function render(p) {
+  const RUN = new URLSearchParams(location.search).get("run") || p.run;
+  const skillName = SKILLS.find(s => s.k === state.skill).name.toLowerCase();
+  let diag = p.diag || [], train = p.training || [];
+  const lastU = diag.length ? diag[diag.length - 1].update : train.length ? train[train.length - 1].update : 0;
+  const lo = state.range === "all" ? -Infinity : lastU - +state.range;
+  diag = diag.filter(r => r.update >= lo);
+  train = train.filter(r => r.update >= lo);
+  const specAll = (p.spec_scores || []).filter(r => r.run === RUN).sort((a, b) => a.update - b.update);
+  const spec = specAll.filter(r => r.update >= lo);
+  const dl = p.diag_latest || {}, tiers = dl.tiers || {};
+  const lastT = (p.training || [])[(p.training || []).length - 1] || {};
+
   document.getElementById("title").textContent = `Doom-AI training: ${RUN}`;
-  document.getElementById("subtitle").textContent = last.update ? `update ${last.update}, ${Math.round(last.minutes)} min into this run, ${last.decisions_per_s} decisions/s, randomness ${fmt(last.randomness)}` : "no training lines yet";
-  document.getElementById("updated").textContent = "data refreshed " + new Date().toLocaleTimeString();
+  const mix = p.real_skill_p ? `real-map skills 1/2/3 at ${p.real_skill_p.map(x => Math.round(x * 100)).join("/")}%` : "";
+  document.getElementById("subtitle").textContent = lastT.update
+    ? `update ${lastT.update}, ${Math.round(lastT.minutes)} min since start or resume, ${lastT.decisions_per_s} decisions/s; generated tiers 1-4 and real maps, ${mix}`
+    : "no training lines yet";
+  document.getElementById("updated").textContent = "page refreshed " + new Date().toLocaleTimeString();
 
-  const recentKl = train.slice(-20).map(r => r.kl), klMean = recentKl.length ? recentKl.reduce((a, b) => a + b, 0) / recentKl.length : null;
-  const klClass = klMean == null ? "" : klMean < 0.005 ? "low" : klMean > 0.03 ? "high" : "ok";
-  const klWord = klMean == null ? "" : klMean < 0.005 ? "too small: barely learning" : klMean > 0.03 ? "too large: unstable" : "healthy";
-  const lastDiag = (p.diag || [])[(p.diag || []).length - 1] || {};
-  const mechVals = ["2", "3", "4"].map(t => lastDiag[`t${t}_mechanics_exit_rate`]).filter(v => v != null);
-  const mechRate = mechVals.length ? mechVals.reduce((a, b) => a + b, 0) / mechVals.length : null;
-  const bestSpec = spec.length ? spec.reduce((a, b) => (b.total > a.total ? b : a)) : null;
-  const lastSpec = spec[spec.length - 1];
+  // Tiles
+  const lastSpec = specAll[specAll.length - 1], bestSpec = specAll.length ? specAll.reduce((a, b) => (b.total > a.total ? b : a)) : null;
+  const rl = realLatest(tiers, state.skill);
+  const fwd = (dl.action_share || {}).move;
+  const recentKl = mean((p.training || []).slice(-20).map(r => r.kl));
+  const klClass = recentKl == null ? "" : recentKl < 0.005 ? "low" : recentKl > 0.03 ? "high" : "ok";
+  const klWord = recentKl == null ? "" : recentKl < 0.005 ? "too small: barely learning" : recentKl > 0.03 ? "too large: unstable" : "in the healthy band";
+  const t4 = tiers["4"] || {}, t6 = tiers["6"] || {};
   const tiles = [
-    ["Latest spec score", lastSpec ? fmt(lastSpec.total, 1) : "n/a", lastSpec ? `u${lastSpec.update}` : "waiting for first snapshot"],
-    ["Best spec score this run", bestSpec ? fmt(bestSpec.total, 1) : "n/a", bestSpec ? `u${bestSpec.update}, submitted agent ${SHIPPED_SPEC}` : ""],
-    ["Tier 4 practice exits", pct(last.tier4_exit), "rolling 100 games"],
-    ["Complex tier 4 exits", pct(last.complex_exit), last.complex_keys != null ? `${fmt(last.complex_keys, 1)} keys, ${pct(last.complex_died)} die` : ""],
-    ["Lifts, switches, teleporters", pct(mechRate), "exit rate on those practice levels"],
-    ["Held-out community maps", lastSpec && lastSpec.packs_exit != null ? pct(lastSpec.packs_exit) : "n/a", lastSpec && lastSpec.packs_areas != null ? `exits; ${fmt(lastSpec.packs_areas, 1)} areas, ${pct(lastSpec.packs_died)} die` : "spec test exit rate"],
-    ["KL (last 20 lines)", klMean == null ? "n/a" : klMean.toFixed(4), `<span class="status ${klClass}">${klWord}</span>`],
+    ["Spec score (quick)", lastSpec ? fmt(lastSpec.total, 1) : "n/a", lastSpec ? `u${lastSpec.update}; best ${fmt(bestSpec.total, 1)} at u${bestSpec.update}; ${specAll.length} tests` : "no quick test of this run yet"],
+    ["Held-out real maps finished", lastSpec ? `${lastSpec.real_exits}/${lastSpec.real_maps}` : "n/a", lastSpec ? `u${lastSpec.update}, skill 3` : ""],
+    [`Real maps: exit (practice)`, rl ? pct(rl.exit) : "n/a", rl ? `${skillName}, n ${rl.n} games` : "no real-map games yet"],
+    [`Real maps: died (practice)`, rl ? pct(rl.dead) : "n/a", rl ? `${skillName}; rest out of time` : ""],
+    ["Tier 4 exit (practice)", pct(t4.exit), t4.games ? `n ${t4.games}; complex ${pct(t6.exit)} (n ${t6.games ?? 0})` : ""],
+    ["Forward moves", fwd ? pct(fwd[1]) : "n/a", fwd ? `of decisions; back ${pct(fwd[2])}, none ${pct(fwd[0])}` : ""],
+    ["KL (last 20 lines)", recentKl == null ? "n/a" : recentKl.toFixed(4), `<span class="status ${klClass}">${klWord}</span>`],
   ];
   document.getElementById("tiles").innerHTML = tiles.map(t => `<div class="tile"><div class="k">${t[0]}</div><div class="v">${t[1]}</div><div class="k">${t[2]}</div></div>`).join("");
 
-  const diag = (p.diag || []);
-  const dl = p.diag_latest || {};
-  if (diag.length > 1) {
-    const xs = diag.map(r => r.update), pctFmt = v => v == null ? "n/a" : Math.round(v * 100) + "%";
-    legend("lg-train", PRACTICE);
-    lineChart(document.getElementById("c-train"), xs, PRACTICE.map(t => ({...t, ys: diag.map(r => r[`t${t.t}_exit`])})),
-      {y0: 0, y1: 1, label: "Practice exit rate per tier", yfmt: pctFmt, xname: i => `update ${xs[i]}`});
-    const mean = (r, k) => { const v = ["1", "2", "3", "4", "6"].map(t => r[`t${t}_${k}`]).filter(v => v != null); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; };
-    const KIND = [{k: "pad_exit_rate", name: "Walk-over pad", c: "--s1"}, {k: "switch_exit_rate", name: "Wall switch", c: "--s2"}, {k: "mechanics_exit_rate", name: "Lifts, teleporters, switches", c: "--s3"}];
-    legend("lg-kind", KIND);
-    lineChart(document.getElementById("c-kind"), xs, KIND.map(k => ({...k, ys: diag.map(r => mean(r, k.k))})),
-      {y0: 0, y1: 1, label: "Exit rate by exit type", yfmt: pctFmt, xname: i => `update ${xs[i]}`});
-    const DEATH = [{k: "t4_dead_dry", name: "No ammo left", c: "--s1"}, {k: "t4_dead_fist", name: "Holding the fist", c: "--s2"}, {k: "t4_dead_no_key", name: "Before any key", c: "--s3"}];
-    legend("lg-death", DEATH);
-    lineChart(document.getElementById("c-death"), xs, DEATH.map(d => ({...d, ys: diag.map(r => r[d.k])})),
-      {y0: 0, y1: 1, label: "Tier 4 death causes", yfmt: pctFmt, xname: i => `update ${xs[i]}, tier 4 deaths ${pctFmt(diag[i].t4_dead)}`});
-    const KL_TOP = 0.04;
-    lineChart(document.getElementById("c-kl"), xs, [{name: "KL", c: "--s1", ys: diag.map(r => r.kl == null ? null : Math.min(r.kl, KL_TOP))}],
-      {y0: 0, y1: KL_TOP, band: [0.005, 0.03], label: "KL per update", yfmt: v => v == null ? "n/a" : v.toFixed(3), xname: i => `update ${xs[i]}: KL ${diag[i].kl == null ? "n/a" : diag[i].kl.toFixed(4)}, clip ${pct(diag[i].clip)}, lr ${diag[i].lr}`});
-    document.getElementById("kl-note").textContent = "Below the band the policy barely changes between updates; that is what stalled main20 at a learning rate of 5e-5. Values above 0.04 are drawn at the top edge.";
-    legend("lg-rand", HEADS);
-    lineChart(document.getElementById("c-rand"), xs, HEADS.map(h => ({...h, ys: diag.map(r => r[`rand_${h.k}`])})),
-      {y0: 0, y1: 0.4, label: "Randomness per action", yfmt: pctFmt, xname: i => `update ${xs[i]}`});
-  }
-  if (dl.tiers) {
-    legend("lg-ends", ENDS, true);
-    document.getElementById("ends-sub").textContent = `Last 100 games of each tier, update ${dl.update}`;
-    stackedBars(document.getElementById("c-ends"), ["1", "2", "3", "4", "6", "5", "7"].filter(t => dl.tiers[t]).map(t => ({label: TIER_LABEL[t], s: dl.tiers[t]})));
-    const trunk = dl.branch_scale.trunk || 1;
-    const mem = Object.entries(MEMORY).filter(([k]) => k in dl.branch_scale).map(([k, name]) => ({name, v: dl.branch_scale[k] / trunk}));
-    const vmax = Math.max(0.5, ...mem.map(m => m.v));
-    document.getElementById("c-mem").innerHTML = mem.map(m => `<div class="bar-row"><span>${m.name}</span><div class="bar-track"><span style="width:${(100 * m.v / vmax).toFixed(1)}%;background:${css("--s1")}"></span></div><span class="bar-val">${m.v.toFixed(2)}</span></div>`).join("");
-    document.getElementById("mem-sub").textContent = `What each memory adds to the network, relative to the main inputs (update ${dl.update})`;
-    const tiers = ["1", "2", "3", "4", "6", "5", "7"].filter(t => dl.tiers[t]);
-    const terms = Object.keys(TERM_LABEL).filter(k => tiers.some(t => Math.abs((dl.tiers[t].terms || {})[k] || 0) >= 0.05));
-    let h = `<table><thead><tr><th>Source</th>${tiers.map(t => `<th class="num">${TIER_LABEL[t]}</th>`).join("")}</tr></thead><tbody>`;
-    for (const k of terms) h += `<tr><td>${TERM_LABEL[k]}</td>${tiers.map(t => `<td class="num">${((dl.tiers[t].terms || {})[k] || 0).toFixed(2)}</td>`).join("")}</tr>`;
-    document.getElementById("c-terms").innerHTML = h + "</tbody></table>";
-    document.getElementById("terms-sub").textContent = `Where the agent's incentive comes from: mean reward per game, last 100 games, update ${dl.update}`;
-  }
-  if (spec.length) {
-    const xs = spec.map(r => r.update);
-    lineChart(document.getElementById("c-spec"), xs, [{name: "Spec score", c: "--s1", ys: spec.map(r => r.total)}],
-      {dots: true, ref: SHIPPED_SPEC, extra: [SHIPPED_SPEC], label: "Spec test score", yfmt: v => v == null ? "n/a" : v.toFixed(1), xname: i => `u${xs[i]}, tested ${spec[i].tested_at.slice(11)}`});
-    const SPECX = TIERS.concat([{key: "mech_exit", name: "Lifts, switches, teleporters", c: "--s6"}]);
-    legend("lg-specx", SPECX);
-    lineChart(document.getElementById("c-specx"), xs, SPECX.map(t => ({...t, ys: spec.map(r => r[t.key])})),
-      {dots: true, y0: 0, y1: 1, label: "Spec exit rate per tier", yfmt: v => v == null ? "n/a" : Math.round(v * 100) + "%", xname: i => `u${xs[i]}`});
+  // 1. Finishing maps
+  const xs = diag.map(r => r.update), byU = i => `update ${xs[i]}`;
+  const rateOpt = (label, extra = {}) => ({y0: 0, y1: 1, label, yfmt: pct, xname: byU, endLabels: true, ...extra});
+  const genSeries = k => GEN.map(t => ({...t, ys: diag.map(r => r[`t${t.t}_${k}`]), ns: diag.map(r => r[`t${t.t}_games`])}));
+  const realSeries = k => REAL.map(t => { const st = diag.map(r => realStat(r, t.t, k, state.skill)); return {...t, ys: st.map(x => x.v), ns: st.map(x => x.n)}; });
+  for (const id of ["real-exit-sub", "real-dead-sub", "real-to-sub"]) document.getElementById(id).textContent =
+    `Rolling last 100 games per kind, ${skillName}${state.skill === "all" ? "" : " (a skill bucket is often 10-50 games: hover for n)"}`;
+  if (diag.length) {
+    legend("lg-gen-exit", GEN); legend("lg-gen-dead", GEN); legend("lg-real-exit", REAL); legend("lg-real-dead", REAL); legend("lg-real-to", REAL);
+    lineChart(document.getElementById("c-gen-exit"), xs, genSeries("exit"), rateOpt("Generated levels exit rate"));
+    lineChart(document.getElementById("c-gen-dead"), xs, genSeries("dead"), rateOpt("Generated levels death rate"));
+    const re = realSeries("exit"), reMax = Math.max(0.1, ...re.flatMap(s => s.ys).filter(v => v != null));
+    lineChart(document.getElementById("c-real-exit"), xs, re, rateOpt("Real maps exit rate", {y1: Math.min(1, Math.ceil(reMax * 10) / 10)}));
+    lineChart(document.getElementById("c-real-dead"), xs, realSeries("dead"), rateOpt("Real maps death rate"));
+    lineChart(document.getElementById("c-real-to"), xs, realSeries("timeout"), rateOpt("Real maps out of time"));
   } else {
-    for (const id of ["c-spec", "c-specx"]) document.getElementById(id).innerHTML = `<div class="note">The first spec test runs once update ${Math.ceil(((last.update || 0) + 1) / 200) * 200} is saved.</div>`;
+    for (const id of ["c-gen-exit", "c-gen-dead", "c-real-exit", "c-real-dead", "c-real-to"]) empty(id, "Waiting for runs/" + RUN + "/diag.jsonl (one row every 10 updates).");
   }
-  const maps = (p.spec_latest_maps || []);
-  if (maps.length) {
-    document.getElementById("maps-sub").textContent = `${maps[0].snapshot}: ${maps.length} maps`;
-    const by = {};
-    maps.forEach(m => { (by[m.tier] = by[m.tier] || []).push(m); });
-    let h = `<table><thead><tr><th>Tier</th><th>Exit</th><th>Died</th><th>Out of time</th><th>Mean points</th><th>Mean keys</th><th>Mean kills</th></tr></thead><tbody>`;
-    for (const [tier, ms] of Object.entries(by)) {
-      const n = ms.length, c = r => ms.filter(m => m.result === r).length, mean = k => (ms.reduce((a, m) => a + m[k], 0) / n).toFixed(1);
-      h += `<tr><td>${tier}</td><td>${c("Exit")}/${n}</td><td>${c("Died")}/${n}</td><td>${c("Out of time")}/${n}</td><td>${mean("points")}</td><td>${mean("keys")}</td><td>${mean("kills")}</td></tr>`;
+  legend("lg-ends", ENDS, true);
+  if (dl.tiers) {
+    document.getElementById("ends-sub").textContent = `Last 100 games of each kind at update ${dl.update}; real maps also split by skill (skill 3 is what the tests use)`;
+    const rows = GEN.filter(t => tiers[t.t]).map(t => ({label: t.name, s: tiers[t.t], n: tiers[t.t].games}));
+    for (const t of REAL) {
+      const s = tiers[t.t];
+      if (!s) continue;
+      rows.push({gap: true}, {label: `${t.name}, all skills`, s, n: s.games});
+      for (const [k, b] of Object.entries(s.by_skill || {}).sort()) rows.push({label: `skill ${Math.round(+k)}`, sub: true, n: b.games, s: {exit: b.exit, dead: b.dead, timeout: Math.max(0, 1 - b.exit - b.dead)}});
     }
-    document.getElementById("maps").innerHTML = h + "</tbody></table>";
+    document.getElementById("c-ends").innerHTML = rows.map(r => {
+      if (r.gap) return `<div class="gap"></div>`;
+      const parts = ENDS.map(e => ({...e, v: r.s[e.k] || 0})).filter(e => e.v > 0);
+      const title = `${r.label}: ` + ENDS.map(e => `${e.name} ${pct(r.s[e.k] || 0)}`).join(", ") + `, ${r.n} games`;
+      return `<div class="bar-row ${r.sub ? "sub-row" : ""}" title="${esc(title)}"><span>${esc(r.label)}</span><div class="bar-track">` +
+        parts.map(e => `<span style="width:${(100 * e.v).toFixed(1)}%;background:${css(e.c)}"></span>`).join("") +
+        `</div><span class="bar-val">${pct(r.s.exit)} exit, ${pct(r.s.dead)} die, ${pct(r.s.timeout)} time <span class="n">n ${Math.round(r.n)}</span></span></div>`;
+    }).join("");
+  } else empty("c-ends", "Waiting for the first diagnostics row.");
+
+  // 2. Spec test
+  if (spec.length) {
+    const sx = spec.map(r => r.update), sname = i => `u${sx[i]}, tested ${spec[i].tested_at.slice(5)}, ${spec[i].real_exits}/${spec[i].real_maps} real maps finished`;
+    document.getElementById("spec-sub").textContent = `5 generated levels per tier plus ${lastSpec.real_maps} held-out real maps; one tier moves several points between runs, so read the trend`;
+    lineChart(document.getElementById("c-spec"), sx, [{name: "Spec score", c: "--s1", ys: spec.map(r => r.total)}],
+      {dots: true, label: "Spec test score", yfmt: v => fmt(v, 1), xname: sname});
+    const ST = [{k: "tier1", name: "Tier 1", short: "T1", c: "--s1"}, {k: "tier2", name: "Tier 2", short: "T2", c: "--s2"}, {k: "tier3", name: "Tier 3", short: "T3", c: "--s3"},
+      {k: "tier4", name: "Tier 4", short: "T4", c: "--s4"}, {k: "freedoom", name: "Freedoom", short: "Freedoom", c: "--s7"}, {k: "packs", name: "Community", short: "Community", c: "--s6"}];
+    legend("lg-spec-tier", ST);
+    lineChart(document.getElementById("c-spec-tier"), sx, ST.map(t => ({...t, ys: spec.map(r => r[`${t.k}_pts`]), ns: spec.map(r => r[`${t.k}_maps`])})),
+      {dots: true, y0: 0, label: "Spec points per tier", yfmt: v => fmt(v, 0), xname: sname, endLabels: true});
+  } else {
+    const every = p.snapshot_every || 200, next = Math.ceil(((lastT.update || 0) + 1) / every) * every;
+    for (const id of ["c-spec", "c-spec-tier"]) empty(id, `No quick test of ${RUN} yet. Snapshots are saved every ${every} updates; the first is model_u${next}, tested a few minutes later.`);
+    document.getElementById("lg-spec-tier").innerHTML = "";
+  }
+  const real = (p.real_maps || []).filter(r => r.update >= lo);
+  const ups = [...new Set(real.map(r => r.update))].sort((a, b) => a - b).slice(-10);
+  if (ups.length) {
+    legend("lg-cells", ENDS.map(e => ({...e, name: e.name})), true);
+    const maps = [...new Set(real.map(r => `${r.kind}|${r.map}`))].sort();
+    const at = {};
+    real.forEach(r => { at[`${r.kind}|${r.map}|${r.update}`] = r; });
+    let h = `<div class="cells" style="grid-template-columns: minmax(120px, 170px) repeat(${ups.length}, minmax(44px, 56px))"><div></div>` +
+      ups.map(u => { const g = real.filter(r => r.update === u); return `<div class="maplabel" style="text-align:center">u${u}<br>${g.filter(r => r.result === "Exit").length}/${g.length}</div>`; }).join("");
+    for (const key of maps) {
+      const [kind, m] = key.split("|");
+      h += `<div class="maplabel" title="${esc(kind + ": " + m)}">${esc((kind === "Freedoom" ? "Freedoom " : "") + m)}</div>`;
+      for (const u of ups) {
+        const r = at[`${key}|${u}`];
+        h += r ? `<div class="cell ${r.result.split(" ")[0]}" title="${esc(`${m} at u${u}: ${r.result}, ${r.areas} areas, ${r.kills} kills, ${r.keys} keys, ${(r.seconds / 60).toFixed(1)} min, ${r.points} points`)}">${r.result === "Out of time" ? "T" : r.result[0]}${r.areas}</div>` : `<div></div>`;
+      }
+    }
+    document.getElementById("c-cells").innerHTML = h + "</div>";
+  } else { empty("c-cells", `No held-out real-map results for ${RUN} yet.`); document.getElementById("lg-cells").innerHTML = ""; }
+
+  // 3. Stalls
+  if (diag.length) {
+    const STALL = REAL.flatMap(t => [{...t, name: `${t.name}: since progress`, short: t.short, k: `t${t.t}_since_progress`},
+      {...t, name: `${t.name}: since new ground`, short: "", k: `t${t.t}_end_stall`, dash: true}]);
+    legend("lg-stall", STALL);
+    lineChart(document.getElementById("c-stall"), xs, STALL.map(s => ({...s, ys: diag.map(r => r[s.k] == null ? null : r[s.k] * DEC_S), ns: diag.map(r => r[`t${s.t}_games`])})),
+      {y0: 0, label: "Seconds since progress at game end", yfmt: v => v == null ? "n/a" : Math.round(v) + " s", xname: i => `update ${xs[i]}; out-of-time games: ${REAL.map(t => `${t.name} ${diag[i][`t${t.t}_timeout_since_progress`] == null ? "n/a" : Math.round(diag[i][`t${t.t}_timeout_since_progress`] * DEC_S) + " s"}`).join(", ")}`});
+    const MOVE = [{k: "move_fwd", name: "Forward", short: "Fwd", c: "--s1"}, {k: "move_none", name: "No move", short: "None", c: "--s2"}, {k: "move_back", name: "Backward", short: "Back", c: "--s3"}];
+    legend("lg-move", MOVE);
+    lineChart(document.getElementById("c-move"), xs, MOVE.map(m => ({...m, ys: diag.map(r => r[m.k])})), rateOpt("Move choices"));
+    legend("lg-rand", HEADS);
+    lineChart(document.getElementById("c-rand"), xs, HEADS.map(h => ({...h, short: h.name, ys: diag.map(r => r[`rand_${h.k}`])})), {y0: 0, y1: 0.5, label: "Randomness per action", yfmt: pct, xname: byU, endLabels: true});
+  } else for (const id of ["c-stall", "c-move", "c-rand"]) empty(id, "Waiting for the first diagnostics row.");
+
+  // 4. Reward terms on real maps
+  const tf = (tiers["5"] || {}).terms, tc = (tiers["7"] || {}).terms;
+  if (tf || tc) {
+    const kinds = REAL.filter(t => (tiers[t.t] || {}).terms);
+    legend("lg-terms", kinds, true);
+    const keys = [...new Set(kinds.flatMap(t => Object.keys(tiers[t.t].terms)))].filter(k => kinds.some(t => Math.abs(tiers[t.t].terms[k] || 0) >= 0.05));
+    keys.sort((a, b) => mean(kinds.map(t => tiers[t.t].terms[b] || 0)) - mean(kinds.map(t => tiers[t.t].terms[a] || 0)));
+    const vmax = Math.max(0.5, ...keys.flatMap(k => kinds.map(t => Math.abs(tiers[t.t].terms[k] || 0))));
+    let h = `<div class="terms">`;
+    for (const k of keys) {
+      h += `<span>${esc(TERM_LABEL[k] || k)}</span><div class="track"><div class="zero"></div>`;
+      kinds.forEach((t, j) => {
+        const v = tiers[t.t].terms[k] || 0, w = Math.abs(v) / vmax * 50;
+        const r = v >= 0 ? "0 3px 3px 0" : "3px 0 0 3px";
+        h += `<div class="b" title="${esc(`${t.name}, ${TERM_LABEL[k] || k}: ${v.toFixed(2)} per game`)}" style="top:${2 + j * 8}px;${v >= 0 ? `left:50%` : `right:50%`};width:${w.toFixed(2)}%;background:${css(t.c)};border-radius:${r}"></div>`;
+      });
+      h += `</div><span class="vals">${kinds.map(t => (tiers[t.t].terms[k] || 0).toFixed(2)).join(" / ")}</span>`;
+    }
+    h += `<span><b>Return per game</b></span><span></span><span class="vals"><b>${kinds.map(t => fmt(tiers[t.t].return, 1)).join(" / ")}</b></span></div>`;
+    document.getElementById("c-terms").innerHTML = h;
+    document.getElementById("terms-sub").textContent = `Mean reward per game, last 100 games of each, all skills, update ${dl.update}; values are ${kinds.map(t => t.name).join(" / ")}. Bars right of the line add reward, left subtract.`;
+  } else { empty("c-terms", "No real-map games in the diagnostics yet."); document.getElementById("lg-terms").innerHTML = ""; }
+
+  // 5. Learner health
+  const H = [
+    {name: "KL per update", rows: diag, k: "kl", band: [0.005, 0.03], y0: 0, y1: 0.04, f: v => fmt(v, 4), tf: v => fmt(v, 3), note: "band 0.005-0.03 is a healthy pace"},
+    {name: "Clip fraction", rows: diag, k: "clip", y0: 0, f: pct, tf: pct, note: "share of samples PPO clipped"},
+    {name: "Explained variance", rows: diag, k: "ev", y1: 1, f: v => fmt(v, 2), tf: v => fmt(v, 2), note: "how well the value head predicts returns"},
+    {name: "Decisions per second", rows: train, k: "decisions_per_s", y0: 0, f: v => v == null ? "n/a" : Math.round(v), tf: v => v == null ? "n/a" : Math.round(v), note: "throughput while training"},
+  ];
+  document.getElementById("health").innerHTML = H.map((h, i) => `<div class="card mini"><div class="sub">${h.name}</div><div class="v" id="hv${i}"></div><div class="chart" id="hc${i}"></div><div class="note">${h.note}</div></div>`).join("");
+  H.forEach((h, i) => {
+    const vals = h.rows.map(r => r[h.k]), last = [...vals].reverse().find(v => v != null);
+    document.getElementById(`hv${i}`).textContent = h.f(last);
+    if (h.rows.length) lineChart(document.getElementById(`hc${i}`), h.rows.map(r => r.update), [{name: h.name, c: "--s1", ys: vals}],
+      {W: 300, H: 130, y0: h.y0, y1: h.y1, band: h.band, label: h.name, yfmt: h.tf, xname: j => `update ${h.rows[j].update}`});
+  });
+}
+
+async function draw() {
+  try {
+    P = await (await fetch("progress.json?" + Date.now())).json();
+    render(P);
+  } catch (e) {
+    document.getElementById("updated").textContent = "could not load progress.json: " + e.message;
+    console.error(e);
   }
 }
+segmented("f-skill", SKILLS, "skill");
+segmented("f-range", RANGES, "range");
 draw();
 setInterval(draw, 60000);
 </script>

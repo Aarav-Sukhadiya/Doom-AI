@@ -25,14 +25,24 @@ TIER_COUNT = 4
 FREEDOOM_TIER = 5
 COMPLEX_TIER = 6  # stats tag for the complex tier-4 variant
 PACK_TIER = 7  # stats tag for community map packs (doomai.realmaps)
+NEAR_TIER = 8  # stats tag for real-map games started near the exit (practice only)
+TELEPORT_JUMP = 96.0  # map units moved in one decision (walking covers about 30) that only a teleport explains
 FREEDOOM_TRAIN_MAPS = 28  # Freedoom 2 MAP01-28; MAP29, 30 and 32 are held out for testing, MAP31 is a cage
-FREEDOOM_TICKS = 4200
-FREEDOOM1_MAPS = [f"E{e}M{m}" for e in range(1, 5) for m in range(1, 10)]
+FREEDOOM1_MAPS = [f"E{e}M{m}" for e in range(1, 5) for m in range(1, 10) if f"E{e}M{m}" not in ("E2M8", "E3M8")]  # boss maps: no exit line
 REAL_MAP_SKILLS = (1, 2, 3)
 REAL_MAP_SKILL_P = (0.1, 0.2, 0.7)
 
 
-def worker_main(remote, worker_id: int, envs_per_worker: int, difficulty, weights, seed: int, map_dir: str, reward_cfg: dict | None = None, hard_share: float = 0.0, freedoom_share: float = 0.0, entity_range: float = 1.0, mapping: bool = False, complex_share=None, practice: dict | None = None):
+def start_tracker(tracker: LandmarkTracker, env) -> None:
+    """Reset the tracker for a new game. A near-exit practice start warps the player before the agent's first
+    decision, so the game clock is already past the tics in which Doom ignores turning; the tracker's turn rule
+    must count from the game's tic or every near-exit game starts with its heading off. A normal start (tic 1,
+    as in evaluation) leaves the tracker exactly as the submitted agent's."""
+    tracker.reset()
+    tracker.odo.tic = max(0, int(env.privileged_state()["tic"]) - 1)
+
+
+def worker_main(remote, worker_id: int, envs_per_worker: int, difficulty, weights, seed: int, map_dir: str, reward_cfg: dict | None = None, hard_share: float = 0.0, freedoom_share: float = 0.0, tracker_cfg: dict | None = None, complex_share=None, practice: dict | None = None):
     from doomai.envs.shaped import ShapedDoomEnv
     from doomai.maps.generate import generate, seeds_for
     from doomai.maps.grid import write_grid_wad
@@ -40,12 +50,11 @@ def worker_main(remote, worker_id: int, envs_per_worker: int, difficulty, weight
     from concurrent.futures import ThreadPoolExecutor
 
     practice = practice or {}
-    freedoom_ticks = int(practice.get("freedoom_ticks", FREEDOOM_TICKS))
     rng = np.random.default_rng(seed)
     build_rng = np.random.default_rng(seed + 7919)
     train_seeds = seeds_for("train", 200000)
     envs = [None] * envs_per_worker
-    trackers = [LandmarkTracker(entity_range, mapping) for _ in range(envs_per_worker)]
+    trackers = [LandmarkTracker.from_config(tracker_cfg or {}) for _ in range(envs_per_worker)]
     tiers = [0] * envs_per_worker
     plays = [0] * envs_per_worker
     counter = [0]
@@ -75,9 +84,10 @@ def worker_main(remote, worker_id: int, envs_per_worker: int, difficulty, weight
             # lives long enough to learn their layouts. Evaluation always uses the official skill 3.
             skill = wrapper.SKILL = int(build_rng.choice(REAL_MAP_SKILLS, p=skill_p))
             try:
-                env = ShapedDoomEnv(wad, map_name, episode_ticks=freedoom_ticks, reward=reward_cfg)
+                env = ShapedDoomEnv(wad, map_name, reward=reward_cfg, auto_ticks=True)  # cap sized to the map (ExitHint.ticks)
             finally:
                 wrapper.SKILL = 3
+            env.near_exit_p = float(practice.get("near_exit", 0.0))
             env.meta = {"skill": float(skill), "pack": Path(wad).stem.lower() if wad.startswith(vz_dir) else Path(wad).parent.name}
             return env, FREEDOOM_TIER if wad.startswith(vz_dir) else PACK_TIER
         w = np.array(weights[:], np.float64)
@@ -114,13 +124,49 @@ def worker_main(remote, worker_id: int, envs_per_worker: int, difficulty, weight
         tiers[i] = tier
         plays[i] = 0
 
+    pose = [None] * envs_per_worker  # training-only check of the agent's dead reckoning against the true position
+
     def reset(i):
         if envs[i] is None or plays[i] >= 2:
             new_level(i)
         plays[i] += 1
         obs, _ = envs[i].reset(seed=int(rng.integers(1 << 30)))
-        trackers[i].reset()
-        return observe(obs, trackers[i], None)
+        start_tracker(trackers[i], envs[i])
+        out = observe(obs, trackers[i], None)
+        st = envs[i].privileged_state()
+        a = np.radians(st["angle"])
+        pose[i] = {"origin": (st["x"], st["y"], np.cos(a), np.sin(a)), "last": (st["x"], st["y"]), "err": 0.0, "err_steps": 0,
+                   "true_tp": 0, "hits": 0, "since_tp": None, "detected": 0, "clean": True}
+        return out
+
+    def check_pose(i):
+        """Odometry error (until the first real teleport) and teleport detection, from privileged state."""
+        p, tr = pose[i], trackers[i]
+        st = envs[i].privileged_state()
+        x, y = st["x"], st["y"]
+        if np.hypot(x - p["last"][0], y - p["last"][1]) > TELEPORT_JUMP:
+            p["true_tp"] += 1
+            p["clean"] = False
+            p["since_tp"] = 0
+        elif p["since_tp"] is not None:
+            p["since_tp"] += 1
+        if tr.teleports > p["detected"]:
+            p["detected"] = tr.teleports
+            if p["since_tp"] is not None and p["since_tp"] <= 2:
+                p["hits"] += 1
+                p["since_tp"] = None
+        p["last"] = (x, y)
+        if p["clean"]:
+            ox, oy, c, s_ = p["origin"]
+            wx = ox + tr.odo.x * c - tr.odo.y * s_
+            wy = oy + tr.odo.x * s_ + tr.odo.y * c
+            p["err"] = float(np.hypot(wx - x, wy - y))
+            p["err_steps"] = tr.steps
+
+    def pose_stats(i) -> dict:
+        p = pose[i]
+        return {"odo_err": p["err"], "odo_err_steps": float(p["err_steps"]), "teleports_true": float(p["true_tp"]),
+                "teleports_seen": float(p["detected"]), "teleports_caught": float(p["hits"])}
 
     try:
         while True:
@@ -136,10 +182,14 @@ def worker_main(remote, worker_id: int, envs_per_worker: int, difficulty, weight
                     if done:
                         if trunc and not term:  # tick cap: the learner bootstraps from this last observation
                             fin = observe(obs, trackers[i], action)
-                        stats = dict(info["episode_stats"], **getattr(envs[i], "meta", {}), tier=tiers[i], terms=info["episode_terms"], cap=envs[i].episode_ticks / 4)
+                            check_pose(i)
+                        es = info["episode_stats"]
+                        tier = NEAR_TIER if es.get("start_dist", -1.0) >= 0 else tiers[i]
+                        stats = dict(es, **getattr(envs[i], "meta", {}), **pose_stats(i), tier=tier, terms=info["episode_terms"], cap=envs[i].episode_ticks / 4)
                         pre = reset(i)
                     else:
                         pre = observe(obs, trackers[i], action)
+                        check_pose(i)
                     out.append((pre, reward, done, stats, fin))
                 remote.send(out)
             elif cmd == "close":

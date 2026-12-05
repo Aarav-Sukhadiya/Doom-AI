@@ -40,7 +40,11 @@ and USE is masked for 8 decisions after a press because pressing USE on a moving
 
 The game never gives the agent its position. `Odometry` dead-reckons heading from the turn buttons (DOOM's turn
 table, including that rotation starts on tic 8 after reset and slows for the first held tics) and position from
-the observed player-frame velocity. About 150 units of drift after 400 decisions on a real map.
+the observed player-frame velocity. Measured against the true position on Freedoom maps (training only): heading
+is exact; position is off by a median of about 85 units after 500 decisions and 200 after 1000, more on some maps.
+With `teleport` on, a teleport (a dead stop the action and the rays do not explain, while the rays change a lot)
+clears everything stored by position, since the dead-reckoned position is wrong from then on. On Freedoom it caught
+every teleport the agent took, with about one false alarm per 7000-20000 decisions.
 
 - **Landmarks** (`LandmarkTracker`): 8 typed slots (start, key, locked door, door, health, ammo, weapon, armour).
   When rays or objects show one, its position is stored in the start frame; every decision each slot is reported
@@ -51,6 +55,15 @@ the observed player-frame velocity. About 150 units of drift after 400 decisions
 - **Level map** (`LevelMap`): every decision the 64 rays mark cells they crossed as open floor and the cell they
   stopped at as wall, door or locked door; the cell underfoot is marked walked. A 32 x 32 crop (64 units per cell)
   centred on the agent and turned to its heading is the input. Doors that open are cleared by later rays.
+- **Coarse map** (`coarse_map`): the same map at 256 units per cell, 32 x 32 (about 8000 units across, most of a
+  large real map): share of floor seen, wall, walked, and a frontier channel marking seen floor next to cells where
+  nothing has been seen, i.e. which way unexplored ground lies.
+- **Remembered keys and doors** (`memo`): up to 3 keys, 3 locked doors and 4 doors (the single slots keep only the
+  latest of each). A key is forgotten when one is picked up beside it, a door when the rays pass through where it
+  was. The observation gives no key or lock colours, so these slots have none.
+- **Clock** (`clock`): decisions since the map started (as a share of 1050, the longest official map, and log).
+- **Entity velocities** (`ent_vel`): the entity list again with velocities divided by 16 instead of clipped at 4,
+  which made fireballs (10-20 units per tic) and rockets look the same.
 
 ## 4. Network (`submission/doomnet.py`, `DoomNet`)
 
@@ -58,7 +71,10 @@ CNN on the image (3 convolutions, 256 out), circular 1D convolutions on the rays
 on objects pooled by mean and max (128 out), an MLP on vitals and previous action (64 out), concatenated into a
 256-unit trunk. Optional branches add into the trunk as residuals whose output layer starts at zero, so new inputs
 can be added to a trained agent without changing its behaviour at first: breadcrumbs (`crumb_*`), room around me
-(`space_*`), level map (`map_*`, small CNN) and landmarks (`slot_*`, attention with the trunk as query). A GRU
+(`space_*`), level map (`map_*`, small CNN), coarse map (`map_coarse_*`), landmarks (`slot_*`, attention with the
+trunk as query), remembered keys and doors (`slot_memo_*`, their own attention), clock (`clock_*`) and unclipped
+entity velocities (`entv_*`). `DoomNet.from_config` and `LandmarkTracker.from_config` build both from the same
+config, so the trainer and the agent cannot disagree about which inputs exist. A GRU
 (256) carries memory between decisions. Heads: one linear layer for the five original action heads, a separate
 zero-initialised layer for next weapon, and a value head used only in training. The submitted config enables every
 branch (`submission/weights/config.json`). Inference takes about 2 ms per decision on one CPU thread.
@@ -73,7 +89,7 @@ branch (`submission/weights/config.json`). Inference takes about 2 ms per decisi
 - **Levels** (`maps/`): `grid.py` compiles ASCII layouts into UDMF maps with doors, coloured locked doors, keys,
   enemies, items, weapons and both exit kinds. `generate.py` makes tiers 1 to 4 at a difficulty from 0 to 1,
   checks every level is solvable with a key-aware search, and splits seeds 80/10/10 into training, validation and
-  locked test levels. The agent also practises on Freedoom 2 MAP01-28 and Freedoom 1 E1M1-E4M9 (15 to 18% of games,
+  locked test levels. The agent also practises on Freedoom 2 MAP01-28 and Freedoom 1 E1M1-E4M9 (not the E2M8 and E3M8 boss maps, which have no exit line) (15 to 18% of games,
   sometimes at easier skill); Freedoom 2 MAP29, MAP30 and MAP32 are only used for testing (MAP21-28 joined
   practice in main21; MAP31 starts the player in a cage).
 - **Real-map mechanics** (practice only, `--mechanics-share`): tier 2-4 levels can get a raised room reached by a
@@ -90,11 +106,11 @@ branch (`submission/weights/config.json`). Inference takes about 2 ms per decisi
 | Key / door / locked door | 3 / 1 / 3 |
 | New area / new 64-unit cell | 0.2 / 0.02 (decays 0.998 per cell; x3 once only the exit is left) |
 | Kill / damage dealt | 1 / 0.005 per point |
-| Pickups | health 0.02 per point gained, armour 0.005, ammo 0.01 per round, new weapon 1.5 |
+| Pickups | health 0.003 per point gained (up to 3x when low), armour 0.005, ammo 0.01 per round (up to 5x when low), new weapon 1.5 |
 | Dodging | up to 0.02 per decision moving sideways while a fireball closes in |
-| Progress hint | 0.05 per cell closer to the next key, its door, then the exit (x2 on the last stretch) |
-| Damage taken | -0.01 per point |
-| Death | -2, minus up to 3 more the earlier it happens |
+| Progress hint | generated levels: 0.05 per cell closer to the next key, its door, then the exit (x2 on the last stretch); real maps (`--exit-hint`): 0.25 per 64 units closer to the exit along the map, through the keys still needed (`envs/exithint.py`, way points on the map's lines) |
+| Damage taken | -0.03 per point |
+| Death | -12, the same whenever it happens (a penalty that shrank with time paid for stalling) |
 | Wasted ammo / firing at nothing | -0.02 per round / -0.02 |
 | USE on a locked door without its key | -0.1 |
 | Fighting while boxed in | -0.003 per decision |
@@ -107,7 +123,7 @@ Privileged game state (position, door locks, sector heights) is used only to com
 - **Validation** (`evaluate.py`): every 200 updates a snapshot plays 20 validation levels per tier plus
   `two_rooms.wad` through the real `DoomAgent`, scored with a simple proxy.
 - **Spec test** (`spec_test.py`): our copy of the official evaluation. 25 locked test levels per tier (100 for
-  the final pick), the official tick caps and compute limits, points in the four official categories with tier
+  the final pick), the official tick caps on generated levels, caps sized to each real map (`ExitHint.ticks`) and compute limits, points in the four official categories with tier
   weights 1 to 4 (point values are our estimate). Held-out Freedoom 2 maps are reported beside it.
 - **Auto-ship** (`autoship.py`): a snapshot replaces `submission/weights` only if it beats the shipped validation
   score by 0.3, is within 0.5 of the shipped spec score, and `validate.py` passes; then it is committed and pushed.

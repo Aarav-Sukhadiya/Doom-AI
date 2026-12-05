@@ -46,15 +46,60 @@ from doomobs import (  # noqa: F401
     preprocess,
     stack,
 )
-from landmarks import CRUMB_FEATURES, MAP_CHANNELS, MAP_VIEW, NUM_SLOTS, SLOT_FEATURES, LandmarkTracker  # noqa: F401
+from landmarks import (  # noqa: F401
+    CLOCK_FEATURES,
+    COARSE_CHANNELS,
+    COARSE_VIEW,
+    CRUMB_FEATURES,
+    MAP_CHANNELS,
+    MAP_VIEW,
+    MEMO_KIND,
+    MEMO_KINDS,
+    NUM_MEMO,
+    NUM_SLOTS,
+    SLOT_FEATURES,
+    LandmarkTracker,
+)
 
 def to_tensors(arrays: dict[str, np.ndarray], device) -> dict[str, torch.Tensor]:
     return {k: torch.from_numpy(np.ascontiguousarray(v)).to(device, non_blocking=True) for k, v in arrays.items()}
 
 
+def _zero_linear(n_in: int, n_out: int) -> nn.Linear:
+    """Output layer of a new input branch: starts at zero so an existing policy is unchanged at first."""
+    layer = nn.Linear(n_in, n_out)
+    nn.init.zeros_(layer.weight)
+    nn.init.zeros_(layer.bias)
+    return layer
+
+
+def _map_cnn(channels: int, view: int) -> nn.Sequential:
+    return nn.Sequential(
+        nn.Conv2d(channels, 16, 3, stride=2, padding=1), nn.ReLU(),
+        nn.Conv2d(16, 32, 3, stride=2, padding=1), nn.ReLU(),
+        nn.Conv2d(32, 32, 3, stride=2, padding=1), nn.ReLU(),
+        nn.Flatten(),
+        nn.Linear(32 * (view // 8) ** 2, 128), nn.ReLU(),
+    )
+
+
 class DoomNet(nn.Module):
-    def __init__(self, hidden: int = 256, slots: bool = False, crumbs: bool = False, mapping: bool = False, weapon: bool = False, space: bool = False):
+    @classmethod
+    def from_config(cls, config: dict) -> "DoomNet":
+        """The network submission/weights/config.json (or a run's config.json) describes."""
+        return cls(hidden=int(config.get("hidden", 256)), slots=bool(config.get("slots", False)),
+                   crumbs=bool(config.get("crumbs", False)), mapping=bool(config.get("map", False)),
+                   weapon=bool(config.get("weapon", False)), space=bool(config.get("space", False)),
+                   coarse_map=bool(config.get("coarse_map", False)), memo=bool(config.get("memo", False)),
+                   clock=bool(config.get("clock", False)), ent_vel=bool(config.get("ent_vel", False)))
+
+    def __init__(self, hidden: int = 256, slots: bool = False, crumbs: bool = False, mapping: bool = False, weapon: bool = False, space: bool = False,
+                 coarse_map: bool = False, memo: bool = False, clock: bool = False, ent_vel: bool = False):
         super().__init__()
+        self.use_coarse = coarse_map
+        self.use_memo = memo
+        self.use_clock = clock
+        self.use_ent_vel = ent_vel
         self.use_weapon = weapon
         self.use_space = space
         self.hidden = hidden
@@ -97,16 +142,31 @@ class DoomNet(nn.Module):
             nn.init.zeros_(self.space_out.weight)
             nn.init.zeros_(self.space_out.bias)
         if mapping:
-            self.map_cnn = nn.Sequential(
-                nn.Conv2d(MAP_CHANNELS, 16, 3, stride=2, padding=1), nn.ReLU(),
-                nn.Conv2d(16, 32, 3, stride=2, padding=1), nn.ReLU(),
-                nn.Conv2d(32, 32, 3, stride=2, padding=1), nn.ReLU(),
-                nn.Flatten(),
-                nn.Linear(32 * (MAP_VIEW // 8) ** 2, 128), nn.ReLU(),
-            )
+            self.map_cnn = _map_cnn(MAP_CHANNELS, MAP_VIEW)
             self.map_out = nn.Linear(128, hidden)
             nn.init.zeros_(self.map_out.weight)
             nn.init.zeros_(self.map_out.bias)
+        if coarse_map:
+            # Map-scale view (256 units per cell, about 8000 units across) with an explored-edge channel.
+            self.map_coarse_cnn = _map_cnn(COARSE_CHANNELS, COARSE_VIEW)
+            self.map_coarse_out = _zero_linear(128, hidden)
+        if memo:
+            # Several keys, locked doors and doors at once, read by their own attention.
+            self.slot_memo_type = nn.Embedding(len(MEMO_KINDS), 8)
+            self.slot_memo_mlp = nn.Sequential(nn.Linear(SLOT_FEATURES + 8, 64), nn.ReLU(), nn.Linear(64, 64), nn.ReLU())
+            self.slot_memo_q = nn.Linear(hidden, 64)
+            self.slot_memo_k = nn.Linear(64, 64)
+            self.slot_memo_v = nn.Linear(64, 64)
+            self.slot_memo_out = _zero_linear(64, hidden)
+            self.register_buffer("memo_kind", torch.as_tensor(MEMO_KIND, dtype=torch.long), persistent=False)
+        if clock:
+            self.clock_mlp = nn.Sequential(nn.Linear(CLOCK_FEATURES, 32), nn.ReLU())
+            self.clock_out = _zero_linear(32, hidden)
+        if ent_vel:
+            # Entities again, with velocities that are not clipped (fireballs, rockets), pooled like the first.
+            self.entv_embed = nn.Embedding(NUM_ENTITY_TYPES, 8)
+            self.entv_mlp = nn.Sequential(nn.Linear(NUM_ENTITY_FEATURES + 2 + 8, 64), nn.ReLU(), nn.Linear(64, 64), nn.ReLU())
+            self.entv_out = _zero_linear(128, hidden)
         self.gru = nn.GRUCell(hidden, hidden)
         self.policy = nn.Linear(hidden, sum(HEAD_SIZES[:WEAPON_HEAD]))
         if weapon:
@@ -144,9 +204,31 @@ class DoomNet(nn.Module):
             z = z + self.space_out(self.space_mlp(x["space"]))
         if self.use_map:
             z = z + self.map_out(self.map_cnn(x["map"].float() / 255.0))
+        if self.use_coarse:
+            z = z + self.map_coarse_out(self.map_coarse_cnn(x["map_coarse"].float() / 255.0))
+        if self.use_clock:
+            z = z + self.clock_out(self.clock_mlp(x["clock"]))
+        if self.use_ent_vel:
+            ev = self.entv_mlp(torch.cat([x["ent_feat"], x["ent_vel"], self.entv_embed(x["ent_type"])], dim=-1))
+            ev_mean = (ev * m).sum(1) / m.sum(1).clamp(min=1.0)
+            ev_max = ev.masked_fill(m < 0.5, -1e4).max(1).values
+            ev_max = torch.where(any_entity, ev_max, torch.zeros_like(ev_max))
+            z = z + self.entv_out(torch.cat([ev_mean, ev_max], -1))
         if self.use_slots:
             z = z + self.read_slots(x["slots"], z)
+        if self.use_memo:
+            z = z + self.read_memo(x["memo"], z)
         return z
+
+    def read_memo(self, memo: torch.Tensor, z: torch.Tensor) -> torch.Tensor:
+        types = self.slot_memo_type(self.memo_kind).unsqueeze(0).expand(memo.shape[0], -1, -1)
+        s = self.slot_memo_mlp(torch.cat([memo, types], dim=-1))
+        valid = memo[..., 0] > 0.5
+        score = (self.slot_memo_q(z).unsqueeze(1) * self.slot_memo_k(s)).sum(-1) / 8.0
+        score = score.masked_fill(~valid, -1e9)
+        att = torch.softmax(score, dim=-1).unsqueeze(-1)
+        read = (att * self.slot_memo_v(s)).sum(1) * valid.any(-1, keepdim=True).float()
+        return self.slot_memo_out(read)
 
     def read_slots(self, slots: torch.Tensor, z: torch.Tensor) -> torch.Tensor:
         types = self.slot_type.weight.unsqueeze(0).expand(slots.shape[0], -1, -1)
