@@ -24,6 +24,9 @@ HEALTH = ["h", "h", "m"]
 AMMO = ["a", "a", "e"]
 ARMOR = ["v", "v", "o"]
 KEYS = {"R": "r", "B": "b", "Y": "y"}
+WEAK = ("z", "i")  # zombieman and imp: the first enemies of the combat ramp
+COMBAT_MIXED = 0.4  # combat level from which shotgunners and demons join
+COMBAT_HARD = 0.7  # combat level from which chaingunners, cacodemons and the like join (tiers that have them)
 TIERS = (1, 2, 3, 4)
 
 
@@ -351,7 +354,23 @@ def _populate(canvas, rooms, rng, n_enemies, pool, n_health, n_ammo, n_armor, sk
             _place(canvas, rooms[rng.randrange(len(rooms))], rng.choice(pool_items), rng)
 
 
-def _build(tier: int, rng: random.Random, difficulty: float, complex_: bool = False, mechanics: bool = False):
+def _enemies(count: int, pool: list, combat: float | None) -> tuple[int, list]:
+    """Enemy count and kinds for a level. combat None keeps the tier's normal enemies (as at evaluation).
+    Practice with a combat level in [0, 1]: 0 = no enemies; above it the count is scaled down
+    (at least one), weak kinds first, then the tier's mixed kinds, then its hard kinds; 1 = normal."""
+    if combat is None or combat >= 1.0:
+        return count, pool
+    if combat <= 0.0 or count == 0:
+        return 0, pool
+    n = max(1, round(count * combat))
+    if combat < COMBAT_MIXED:
+        return n, [c for c in pool if c in WEAK]
+    if combat < COMBAT_HARD:
+        return n, [c for c in pool if c not in HARD]
+    return n, pool
+
+
+def _build(tier: int, rng: random.Random, difficulty: float, complex_: bool = False, mechanics: bool = False, combat: float | None = None):
     canvas = _Canvas(72)
     max_corridor = 6 if complex_ else 4
     if tier == 1:
@@ -433,17 +452,22 @@ def _build(tier: int, rng: random.Random, difficulty: float, complex_: bool = Fa
         pool = HITSCAN + MELEE_PROJ + (HARD if difficulty > 0.5 else [])
         for r in rooms:
             _add_pillars(canvas, r, rng, rng.randint(0, 4))
-        _populate(canvas, rooms, rng, rng.randint(2, 3 + int(5 * difficulty)), pool, rng.randint(1, 3), rng.randint(1, 3), rng.randint(0, 1), skip_room=-1)
+        n, pool = _enemies(rng.randint(2, 3 + int(5 * difficulty)), pool, combat)
+        _populate(canvas, rooms, rng, n, pool, rng.randint(1, 3), rng.randint(1, 3), rng.randint(0, 1), skip_room=-1)
     elif tier == 2:
-        _populate(canvas, rooms, rng, rng.randint(0, 1 + int(3 * difficulty)), HITSCAN + MELEE_PROJ, rng.randint(0, 2), rng.randint(0, 2), 0)
+        n, pool = _enemies(rng.randint(0, 1 + int(3 * difficulty)), HITSCAN + MELEE_PROJ, combat)
+        _populate(canvas, rooms, rng, n, pool, rng.randint(0, 2), rng.randint(0, 2), 0)
     elif tier == 3:
-        _populate(canvas, rooms, rng, rng.randint(1, 2 + int(3 * difficulty)), HITSCAN + MELEE_PROJ, rng.randint(1, 2), rng.randint(1, 2), rng.randint(0, 1))
+        n, pool = _enemies(rng.randint(1, 2 + int(3 * difficulty)), HITSCAN + MELEE_PROJ, combat)
+        _populate(canvas, rooms, rng, n, pool, rng.randint(1, 2), rng.randint(1, 2), rng.randint(0, 1))
     elif complex_:
         pool = HITSCAN + MELEE_PROJ + HARD
-        _populate(canvas, rooms, rng, rng.randint(6, 8 + int(7 * difficulty)), pool, rng.randint(1, 3), rng.randint(1, 2), rng.randint(0, 1))
+        n, pool = _enemies(rng.randint(6, 8 + int(7 * difficulty)), pool, combat)
+        _populate(canvas, rooms, rng, n, pool, rng.randint(1, 3), rng.randint(1, 2), rng.randint(0, 1))
     else:
         pool = HITSCAN + MELEE_PROJ + HARD
-        _populate(canvas, rooms, rng, rng.randint(4, 6 + int(6 * difficulty)), pool, rng.randint(0, 2), rng.randint(0, 1), rng.randint(0, 1))
+        n, pool = _enemies(rng.randint(4, 6 + int(6 * difficulty)), pool, combat)
+        _populate(canvas, rooms, rng, n, pool, rng.randint(0, 2), rng.randint(0, 1), rng.randint(0, 1))
     return _crop(canvas), exit_kind, locks, applied
 
 
@@ -501,12 +525,14 @@ def _all_reachable(lines: list[str]) -> bool:
     return len(seen) == open_cells
 
 
-def generate(tier: int, seed: int, difficulty: float = 1.0, complex: bool = False, mechanics: bool = False, extra_ammo: int = 0) -> Level:
+def generate(tier: int, seed: int, difficulty: float = 1.0, complex: bool = False, mechanics: bool = False, extra_ammo: int = 0, combat: float | None = None) -> Level:
     """A solvable level for `tier` (1-4). `difficulty` in [0, 1] scales size and enemy count.
     `complex` (tier 4 only) builds the larger variant with more doors and up to three locks.
     `mechanics` (tiers 2-4, practice only) adds lifts, remote switches with gates and teleporters.
     `extra_ammo` (practice only) adds that many ammo pickups from a separate random stream, so the
-    level is otherwise the same as without it."""
+    level is otherwise the same as without it.
+    `combat` (practice only, explore-first curriculum) in [0, 1] sets the enemies apart from the layout:
+    0 = no enemies and no weapon pickups, 1 or None = the tier's normal enemies; see _enemies."""
     if tier not in TIERS:
         raise ValueError(f"tier must be one of {TIERS}")
     if complex and tier != 4:
@@ -517,7 +543,7 @@ def generate(tier: int, seed: int, difficulty: float = 1.0, complex: bool = Fals
     rng = random.Random(f"{tier}{tag}-{seed}-{difficulty:.3f}")
     for _ in range(50):
         try:
-            built = _build(tier, rng, difficulty, complex, mechanics)
+            built = _build(tier, rng, difficulty, complex, mechanics, combat)
         except IndexError:
             continue
         if built is None:
@@ -532,7 +558,8 @@ def generate(tier: int, seed: int, difficulty: float = 1.0, complex: bool = Fals
             continue
         steps = moves * 2
         ticks = int(min(10500, max(6300 if complex else TICK_FLOOR[tier], steps * 4 * 5)))
-        lines = _add_weapons(lines, random.Random(f"weapons-{tier}{'c' if complex else ''}-{seed}-{difficulty:.3f}"))
+        if combat is None or combat > 0.0:
+            lines = _add_weapons(lines, random.Random(f"weapons-{tier}{'c' if complex else ''}-{seed}-{difficulty:.3f}"))
         if extra_ammo:
             lines = _add_ammo(lines, random.Random(f"ammo-{tier}{tag}-{seed}-{difficulty:.3f}"), extra_ammo)
         return Level("\n".join(lines), tier, seed, rng.randrange(0, 360, 45), ticks, exit_kind, locks, steps, complex, ",".join(applied))

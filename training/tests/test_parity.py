@@ -63,7 +63,7 @@ def test_trainer_and_submitted_agent_choose_identical_actions(tier, slots, crumb
     weights = tmp_path / "w"
     weights.mkdir()
     torch.save(net.state_dict(), weights / "model.pt")
-    (weights / "config.json").write_text(json.dumps({"greedy": True, "slots": slots, "crumbs": crumbs, "map": mapping, "weapon": weapon, "space": space, "fire_mask": True}))
+    (weights / "config.json").write_text(json.dumps({"greedy": True, "slots": slots, "crumbs": crumbs, "map": mapping, "weapon": weapon, "space": space, "fire_mask": True, "weapon_mask": weapon}))
 
     import importlib.util
 

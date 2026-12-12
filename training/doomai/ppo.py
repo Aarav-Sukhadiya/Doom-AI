@@ -174,8 +174,9 @@ def branch_scale(net, xt: dict, prev) -> dict:
 
 
 class Workers:
-    def __init__(self, n: int, per: int, difficulty, weights, seed: int, map_dir: str, reward: dict | None = None, hard_share: float = 0.0, freedoom_share: float = 0.0, entity_range: float = 1.0, mapping: bool = False, complex_share=None, practice: dict | None = None):
+    def __init__(self, n: int, per: int, difficulty, weights, seed: int, map_dir: str, reward: dict | None = None, hard_share: float = 0.0, freedoom_share: float = 0.0, entity_range: float = 1.0, mapping: bool = False, complex_share=None, practice: dict | None = None, combat=None):
         self.n, self.per = n, per
+        self.combat = combat
         self.complex_share, self.practice = complex_share, practice
         self.entity_range, self.mapping = entity_range, mapping
         self.reward, self.hard_share, self.freedoom_share = reward, hard_share, freedoom_share
@@ -188,7 +189,7 @@ class Workers:
 
     def _start(self, i: int, seed: int) -> None:
         parent, child = self.ctx.Pipe()
-        p = self.ctx.Process(target=worker_main, args=(child, i, self.per, self.difficulty, self.weights, seed, self.map_dir, self.reward, self.hard_share, self.freedoom_share, self.entity_range, self.mapping, self.complex_share, self.practice), daemon=True)
+        p = self.ctx.Process(target=worker_main, args=(child, i, self.per, self.difficulty, self.weights, seed, self.map_dir, self.reward, self.hard_share, self.freedoom_share, self.entity_range, self.mapping, self.complex_share, self.practice, self.combat), daemon=True)
         p.start()
         child.close()
         self.remotes[i], self.procs[i] = parent, p
@@ -385,6 +386,11 @@ def main(argv=None) -> None:
     p.add_argument("--mechanics-share", type=float, default=0.0, help="share of tier 2-4 practice levels with lifts, remote switches and gates, and teleporters")
     p.add_argument("--tier4-ammo", type=int, default=0, help="extra ammo pickups added to every tier-4 practice level (test levels unchanged)")
     p.add_argument("--freedoom-ticks", type=int, default=4200, help="tick cap for practice games on real Freedoom maps")
+    p.add_argument("--weapon-mask", action="store_true", help="allow the next-weapon press only with the fist out and ammo in stock (action mask from vitals)")
+    p.add_argument("--explore-first", action="store_true", help="curriculum: no enemies until a tier's layout is at full size with --explore-raise-at exits, then raise its combat level step by step")
+    p.add_argument("--explore-raise-at", type=float, default=0.8, help="explore-first: raise a tier's layout difficulty (no enemies) when its exit rate passes this")
+    p.add_argument("--combat-raise-at", type=float, default=0.75, help="explore-first: raise a tier's combat level when its exit rate passes this")
+    p.add_argument("--combat-step", type=float, default=0.1, help="explore-first: combat level added per raise")
     p.add_argument("--aim-mask", action="store_true", help="fire only when an enemy is near the crosshair (needs --fire-mask)")
     p.add_argument("--use-release", action="store_true", help="long USE cooldown only after pressing at a door; elsewhere just one decision to release (needed for exit switches)")
     p.add_argument("--complex-share", type=float, default=0.0, help="share of tier-4 practice levels built as the complex variant (logged as tier6 / t4c); live-adjustable via complex_share in tier_weights.json")
@@ -414,7 +420,7 @@ def main(argv=None) -> None:
         writer.add_text("guide", GUIDE, 0)
 
     net = DoomNet(slots=args.slots, crumbs=args.crumbs, mapping=args.map, weapon=args.weapon, space=args.space).to(device)
-    (run_dir / "config.json").write_text(json.dumps({"slots": args.slots, "hidden": net.hidden, "fire_mask": args.fire_mask, "entity_range": args.entity_range, "crumbs": args.crumbs, "map": args.map, "weapon": args.weapon, "space": args.space, "use_release": args.use_release, "aim_mask": args.aim_mask}))
+    (run_dir / "config.json").write_text(json.dumps({"slots": args.slots, "hidden": net.hidden, "fire_mask": args.fire_mask, "entity_range": args.entity_range, "crumbs": args.crumbs, "map": args.map, "weapon": args.weapon, "space": args.space, "use_release": args.use_release, "aim_mask": args.aim_mask, "weapon_mask": args.weapon_mask}))
 
     def batch(observations: list) -> dict:
         arrays = stack(observations)
@@ -423,12 +429,16 @@ def main(argv=None) -> None:
             arrays["attack_ok"] = aim
         if not args.fire_mask:
             arrays.pop("attack_ok", None)
+        if not args.weapon_mask:
+            arrays.pop("weapon_ok", None)
         return to_tensors(arrays, device)
     opt = torch.optim.Adam(net.parameters(), lr=args.lr, eps=1e-5)
     update, total_steps = 0, 0
     difficulty = mp.Array("d", [args.start_difficulty] * TIER_COUNT, lock=False)
     weights = mp.Array("d", [0.0] * TIER_COUNT, lock=False)
     complex_share = mp.Array("d", [args.complex_share], lock=False)
+    # Explore-first: per-tier combat level (0 = no enemies, 1 = normal); None keeps normal enemies everywhere.
+    combat = mp.Array("d", [0.0] * TIER_COUNT, lock=False) if args.explore_first else None
     tw = args.tier_weights or [1.0] * len(args.tiers)
     for t, w in zip(args.tiers, tw):
         weights[t - 1] = w
@@ -442,6 +452,9 @@ def main(argv=None) -> None:
         update, total_steps = ck["update"], ck["steps"]
         for i, d in enumerate(ck["difficulty"]):
             difficulty[i] = d
+        if combat is not None:
+            for i, c in enumerate(ck.get("combat") or [0.0] * TIER_COUNT):
+                combat[i] = c
         ret_norm.mean, ret_norm.var, ret_norm.count = ck["ret_norm"]
         print(f"resumed {args.resume} at update {update}, {total_steps} steps", flush=True)
     elif args.init:
@@ -458,7 +471,7 @@ def main(argv=None) -> None:
     workers = Workers(args.workers, args.envs_per_worker, difficulty, weights, args.seed * 1000, map_dir,
                       reward={"subgoal": args.subgoal}, hard_share=args.hard_share, freedoom_share=args.freedoom_share,
                       entity_range=args.entity_range, mapping=args.map, complex_share=complex_share,
-                      practice={"mechanics_share": args.mechanics_share, "tier4_ammo": args.tier4_ammo, "freedoom_ticks": args.freedoom_ticks})
+                      practice={"mechanics_share": args.mechanics_share, "tier4_ammo": args.tier4_ammo, "freedoom_ticks": args.freedoom_ticks}, combat=combat)
     W, P = args.workers, args.envs_per_worker
     B, T, L = W * P, args.rollout, args.chunk
     n_chunks = T // L
@@ -677,7 +690,7 @@ def main(argv=None) -> None:
                     "action_share": {n: np.bincount(choice_np[:, i], minlength=k).tolist() for i, (n, k) in enumerate(HEADS)},
                     "grad_norm": diag_grads, "weight_norm": group_norms(net),
                     "branch_scale": branch_scale(net, *diag_batch),
-                    "difficulty": list(difficulty[:]), "tier_weights": list(weights[:]), "complex_share": complex_share[0],
+                    "difficulty": list(difficulty[:]), "combat": None if combat is None else list(combat[:]), "tier_weights": list(weights[:]), "complex_share": complex_share[0],
                     "tiers": {str(t): tier_summary(list(tier_hist[t])) for t in tier_hist if tier_hist[t]},
                 }
                 for n, c in diag["action_share"].items():
@@ -685,6 +698,23 @@ def main(argv=None) -> None:
                     diag["action_share"][n] = [round(x / tot, 4) for x in c]
         for tier in args.tiers:
             hist = tier_hist[tier]
+            if combat is not None and len(hist) >= 30:
+                # Explore-first: grow the layout with no enemies at the strict bar, then add combat.
+                rate = float(np.mean([s["exit"] for s in hist]))
+                i = tier - 1
+                if difficulty[i] < 1.0:
+                    if rate > args.explore_raise_at:
+                        difficulty[i] = min(1.0, round(difficulty[i] + 0.1, 2))
+                        hist.clear()
+                        print(f"update {update}: tier {tier} layout -> {difficulty[i]:.1f} (exit {rate:.2f}, no enemies)", flush=True)
+                elif rate > args.combat_raise_at and combat[i] < 1.0:
+                    combat[i] = min(1.0, round(combat[i] + args.combat_step, 2))
+                    hist.clear()
+                    print(f"update {update}: tier {tier} combat -> {combat[i]:.1f} (exit {rate:.2f})", flush=True)
+                elif rate < 0.15 and combat[i] > 0.0:
+                    combat[i] = max(0.0, round(combat[i] - 0.05, 2))
+                    hist.clear()
+                continue
             if len(hist) >= 30:
                 rate = float(np.mean([s["exit"] for s in hist]))
                 if rate > args.raise_at and difficulty[tier - 1] < 1.0:
@@ -730,6 +760,8 @@ def main(argv=None) -> None:
             hist = list(tier_hist[tier])
             if tier <= TIER_COUNT and weights[tier - 1] > 0:
                 w.add_scalar(f"curriculum/difficulty_t{tier}", difficulty[tier - 1], update)
+                if combat is not None:
+                    w.add_scalar(f"curriculum/combat_t{tier}", combat[tier - 1], update)
             if hist and update % 5 == 0:
                 summary = tier_summary(hist)
                 for key, v in summary.items():
@@ -744,7 +776,7 @@ def main(argv=None) -> None:
 
         if update % 5 == 0 or update == 1:
             line = " ".join(
-                (f"t{t}:exit={np.mean([s['exit'] for s in tier_hist[t]]):.2f}/d={difficulty[t-1]:.1f}" if t <= TIER_COUNT
+                (f"t{t}:exit={np.mean([s['exit'] for s in tier_hist[t]]):.2f}/d={difficulty[t-1]:.1f}" + (f"/c={combat[t-1]:.1f}" if combat is not None else "") if t <= TIER_COUNT
                  else f"freedoom:exit={np.mean([s['exit'] for s in tier_hist[t]]):.2f}/areas={np.mean([s['sectors'] for s in tier_hist[t]]):.0f}" if t == TIER_COUNT + 1
                  else f"t4c:exit={np.mean([s['exit'] for s in tier_hist[t]]):.2f}/keys={np.mean([s['keys'] for s in tier_hist[t]]):.1f}/dead={np.mean([s['dead'] for s in tier_hist[t]]):.2f}")
                 for t in list(args.tiers) + [TIER_COUNT + 1, TIER_COUNT + 2] if tier_hist[t]
@@ -761,6 +793,7 @@ def main(argv=None) -> None:
                 "update": update,
                 "steps": total_steps,
                 "difficulty": list(difficulty[:]),
+                "combat": None if combat is None else list(combat[:]),
                 "ret_norm": (ret_norm.mean, ret_norm.var, ret_norm.count),
                 "ent_coef": ent_coef,
                 "args": vars(args),
@@ -801,6 +834,7 @@ def main(argv=None) -> None:
         "update": update,
         "steps": total_steps,
         "difficulty": list(difficulty[:]),
+        "combat": None if combat is None else list(combat[:]),
         "ret_norm": (ret_norm.mean, ret_norm.var, ret_norm.count),
         "ent_coef": ent_coef,
         "args": vars(args),

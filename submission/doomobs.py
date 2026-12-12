@@ -51,6 +51,13 @@ def next_use_cooldown(cooldown, pressed, rays, release_only: bool):
     return np.where(pressed, long, np.maximum(cooldown - 1, 0))
 ATTACK_HEAD = 3
 ENEMY_TYPE_IDS = (1, 2, 3)
+FIST_SLOT = 1  # vitals selected_weapon: 1 = fist (or chainsaw), 2 = pistol, ...
+
+
+def weapon_ok(raw_vitals: np.ndarray) -> np.float32:
+    """Weapon mask from vitals: pressing "next weapon" is allowed only with the fist out and ammo in stock,
+    so the agent can get a gun back but never puts one away (each switch costs about 7 decisions)."""
+    return np.float32(raw_vitals[2] == FIST_SLOT and raw_vitals[4:8].sum() > 0)
 
 
 def preprocess(obs: dict) -> dict[str, np.ndarray]:
@@ -67,7 +74,8 @@ def preprocess(obs: dict) -> dict[str, np.ndarray]:
     feats = np.nan_to_num(np.asarray(ents["features"], np.float32), nan=0.0, posinf=0.0, neginf=0.0).clip(-4.0, 4.0)
     etype = np.asarray(ents["entity_type"], np.int64).clip(0, NUM_ENTITY_TYPES - 1)
     emask = np.asarray(ents["mask"], np.float32).clip(0.0, 1.0)
-    vitals = np.nan_to_num(np.asarray(obs["vitals"], np.float32), nan=0.0, posinf=0.0, neginf=0.0) / VITAL_SCALE
+    raw_vitals = np.nan_to_num(np.asarray(obs["vitals"], np.float32), nan=0.0, posinf=0.0, neginf=0.0)
+    vitals = raw_vitals / VITAL_SCALE
     return {
         "image": image,
         "rays": ray,
@@ -77,6 +85,7 @@ def preprocess(obs: dict) -> dict[str, np.ndarray]:
         "vitals": vitals.clip(-10.0, 10.0),
         "attack_ok": np.float32(bool(np.isin(etype[emask > 0.5], ENEMY_TYPE_IDS).any())),
         "aim_ok": aim_ok(feats, etype, emask),
+        "weapon_ok": weapon_ok(raw_vitals),
     }
 
 

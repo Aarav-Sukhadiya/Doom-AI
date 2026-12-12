@@ -156,7 +156,7 @@ class DoomNet(nn.Module):
         att = torch.softmax(score, dim=-1).unsqueeze(-1)
         return self.slot_out((att * self.slot_v(s)).sum(1))
 
-    def heads(self, h: torch.Tensor, use_allowed: torch.Tensor, attack_ok: torch.Tensor | None = None):
+    def heads(self, h: torch.Tensor, use_allowed: torch.Tensor, attack_ok: torch.Tensor | None = None, weapon_ok: torch.Tensor | None = None):
         if self.use_weapon:
             weapon = self.weapon(h)
         else:
@@ -164,12 +164,14 @@ class DoomNet(nn.Module):
         logits = mask_use(torch.cat([self.policy(h), weapon], dim=1), use_allowed)
         if attack_ok is not None:
             logits = mask_attack(logits, attack_ok)
+        if weapon_ok is not None and self.use_weapon:
+            logits = mask_weapon(logits, weapon_ok)
         return logits, self.value(h).squeeze(-1)
 
     def forward(self, x, prev_action, h, use_allowed):
         """One step: returns per-head logits (B, 13), value (B,), next hidden (B, H)."""
         h = self.gru(self.encode(x, prev_action), h)
-        logits, value = self.heads(h, use_allowed, x.get("attack_ok"))
+        logits, value = self.heads(h, use_allowed, x.get("attack_ok"), x.get("weapon_ok"))
         return logits, value, h
 
     def forward_sequence(self, x, prev_action, h, use_allowed, dones):
@@ -184,7 +186,7 @@ class DoomNet(nn.Module):
             h = h * (1.0 - dones[t]).unsqueeze(-1)
         hs = torch.stack(hs).reshape(L * N, -1)
         attack_ok = flat.get("attack_ok")
-        logits, value = self.heads(hs, use_allowed.reshape(L * N), attack_ok)
+        logits, value = self.heads(hs, use_allowed.reshape(L * N), attack_ok, flat.get("weapon_ok"))
         return logits, value
 
 
@@ -207,6 +209,15 @@ def mask_attack(logits: torch.Tensor, attack_ok: torch.Tensor) -> torch.Tensor:
     att = logits[:, start : start + 2]
     att = torch.where(blocked, _blocked_logits(logits.device).expand_as(att), att)
     return torch.cat([logits[:, :start], att, logits[:, start + 2 :]], dim=1)
+
+
+def mask_weapon(logits: torch.Tensor, weapon_ok: torch.Tensor) -> torch.Tensor:
+    """Press "next weapon" only with the fist out and ammo in stock (action masking from vitals)."""
+    start = sum(HEAD_SIZES[:WEAPON_HEAD])
+    blocked = (weapon_ok < 0.5).unsqueeze(-1)
+    wpn = logits[:, start : start + 2]
+    wpn = torch.where(blocked, _blocked_logits(logits.device).expand_as(wpn), wpn)
+    return torch.cat([logits[:, :start], wpn, logits[:, start + 2 :]], dim=1)
 
 
 def mask_use(logits: torch.Tensor, use_allowed: torch.Tensor) -> torch.Tensor:
