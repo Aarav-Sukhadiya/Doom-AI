@@ -46,6 +46,8 @@ STAT_TIERS = list(range(1, TIER_COUNT + 3)) + [POOL_TIER_BASE + t for t in range
 
 def tier_label(t: int) -> str:
     return f"pool_t{t - POOL_TIER_BASE}" if t > POOL_TIER_BASE else f"tier{t}"
+
+
 KL_BAND = (0.005, 0.03)
 
 GUIDE = """

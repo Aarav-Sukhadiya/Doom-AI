@@ -20,19 +20,22 @@ Rejections
   duplicate           same layout as a kept map (equal line, sector and thing counts and vertex sum), or
                       within 2% on sectors, lines, monsters and route length of one from the same source
 
-Tiers (from measurements, never from the source or the Obsidian settings)
-  4  two or more keys on the route; or one key with a fight: monsters near the route need over 35% of the
-     ammo near it (route_monster_hp / route_ammo_damage), or 20+ monsters near the route
+Tiers (from measurements, never from the source or the Obsidian settings). "Near the route" is within 512
+units of the planned route; pressure is the hit points of the monsters near the route over the damage the
+ammo near it deals.
+  4  two or more keys on the route; or one key and a gauntlet: 25+ monsters near the route, pressure 0.15+,
+     or 10+ monsters near the route with no health on it
   3  exactly one key on the route (the walk to it and back is the backtracking)
-  1  no key, a route under 1,500 units with at most one door, and 4+ monsters near it: a combat map
-  2  no key otherwise: rooms joined by doors and corridors to explore
+  1  no key, at most one door on the route, and 15+ monsters (or 800+ monster hit points) near it: the
+     challenge is fighting through
+  2  no key otherwise: rooms joined by doors and corridors to find the way through
 
 Balance and split
   Each tier keeps at most TIER_CAP maps. When a tier has more, maps are taken one at a time, each time the one
   adding most new geometry and source coverage (stairs, lifts, height range, off-grid walls, teleporters,
   non-convex rooms, theme / pack), ties broken by a fixed hash of the id. The rest are recorded as
-  "spare" (they pass every rule; raise TIER_CAP to use them). Kept maps are split per tier and source
-  70 / 15 / 15 into train / val / heldout by a hash of SPLIT_SEED and the id.
+  "spare" (they pass every rule; raise TIER_CAP to use them). Community maps that pass are always kept.
+  Kept maps are split per tier and source 70 / 15 / 15 into train / val / heldout by a hash of SPLIT_SEED and the id.
 """
 
 from __future__ import annotations
@@ -108,18 +111,19 @@ def reject_reason(r: dict) -> str | None:
 def tier_of(r: dict) -> int:
     keys = len(r["keys_needed"])
     pressure = r["route_monster_hp"] / max(r["route_ammo_damage"], 1.0)
-    if keys >= 2 or (keys == 1 and (pressure > 0.35 or r["route_monsters"] >= 20)):
+    scarce = r["route_monsters"] >= 10 and r["route_health"] <= 0
+    if keys >= 2 or (keys == 1 and (r["route_monsters"] >= 25 or pressure >= 0.15 or scarce)):
         return 4
     if keys == 1:
         return 3
-    if r["route_length"] < 1500 and r["route_doors"] <= 1 and r["route_monsters"] >= 4:
+    if r["route_doors"] <= 1 and (r["route_monsters"] >= 15 or r["route_monster_hp"] >= 800):
         return 1
     return 2
 
 
 def features(r: dict) -> set[str]:
     f = {f"src:{r['source'] if r['source'] != 'obsidian' else 'obsidian-' + r['theme']}"}
-    f.add("stairs" if r["stairs"] >= 2 else "no-stairs")
+    f.add("stairs" if r["stairs"] >= 15 else "few-stairs")
     f.add("lift" if r["route_lifts"] or r["lifts"] else "no-lift")
     f.add("tall" if r["height_range"] >= 128 else "flat")
     f.add("angled" if r["off_grid"] >= 0.10 else "square")
@@ -133,7 +137,9 @@ def balance(rows: list[dict], cap: int) -> tuple[list[dict], list[dict]]:
     if len(rows) <= cap:
         return rows, []
     left = sorted(rows, key=lambda r: _hash(SPLIT_SEED, "order", r["id"]))
-    chosen, seen = [], Counter()
+    chosen = [r for r in left if r["source"] != "obsidian"][:cap]  # the few community maps that pass always stay
+    left = [r for r in left if r not in chosen]
+    seen = Counter(f for r in chosen for f in features(r))
     while len(chosen) < cap:
         best = max(left, key=lambda r: sum(1.0 / (1 + seen[f]) for f in features(r)))
         chosen.append(best)
@@ -247,6 +253,27 @@ def report(rows: list[dict], meta: dict) -> str:
         f"**{len(rows)} candidates -> {len(kept)} kept** ({len(spare)} more passed every rule but their tier was full; "
         f"{len(rejected)} rejected).",
         "",
+        "## How many and why",
+        "",
+        f"Each tier keeps at most {meta['rules']['tier_cap']} maps, so the pool is at most {4 * meta['rules']['tier_cap']}. "
+        "At the planned share (about 15% of practice, two plays per level) a run of a few thousand updates plays each "
+        "train map dozens of times: enough to learn from a map, not enough to memorise all of them, while 70% of each "
+        "tier stays in train and 15% each in val and heldout, so validation has a handful of unseen maps per tier. "
+        "Tiers with fewer passing maps keep all of them. Going past this would mostly add more no-key Obsidian maps, "
+        "which already fill tiers 1 and 2.",
+        "",
+        "## Known biases",
+        "",
+        "- Only maps the scripted walk finished are kept (`walk_failed` is the main rejection). The walk has no "
+        "player-radius clearance in its planner and handles only simple switch puzzles, so the pool leans toward "
+        "maps with clear walkways; the hardest navigation (narrow ledges, switch-and-lift chains) is under-represented.",
+        "- Keys: single-level Obsidian maps seldom need two keys, so tier 4 is mostly one-key maps that are hard "
+        "for their fights or scarce health, not multi-lock maps.",
+        "- Community maps were measured with the same rules and few pass: their exits sit behind switch puzzles, "
+        "lifts, raised walkways and scripted events the walk could not do (gd's exits are scripted, so it has no "
+        "route at all). The pool is therefore almost all Obsidian; the community maps that pass are kept, "
+        "whatever their tier's count.",
+        "",
         "## Per source",
         "",
         _table(["source", "candidates", "kept", "spare", "rejected"],
@@ -273,7 +300,7 @@ def report(rows: list[dict], meta: dict) -> str:
         _table(["feature", "tier 1", "tier 2", "tier 3", "tier 4", "all"],
                [[name] + [sum(fn(r) for r in kept if r["tier"] == t) for t in (1, 2, 3, 4)] + [sum(fn(r) for r in kept)]
                 for name, fn in (
-                    ("stair runs (2+)", lambda r: r["stairs"] >= 2), ("lift on the map", lambda r: r["lifts"] > 0),
+                    ("15+ stair runs", lambda r: r["stairs"] >= 15), ("lift on the map", lambda r: r["lifts"] > 0),
                     ("lift on the route", lambda r: r["route_lifts"] > 0), ("floor range on route >= 128", lambda r: r["height_range"] >= 128),
                     ("off-grid walls >= 10%", lambda r: r["off_grid"] >= 0.10), ("teleport on the route", lambda r: r["route_teleports"] > 0),
                     ("20+ non-convex sectors", lambda r: r["nonconvex_sectors"] >= 20), ("door on the route", lambda r: r["route_doors"] > 0),

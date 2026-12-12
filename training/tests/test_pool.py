@@ -77,7 +77,7 @@ def measured(**kw):
     r = {"id": "x", "source": "obsidian", "error": None, "sectors": 300, "exits_normal": 1, "exits_secret": 0, "route_found": True,
          "route_length": 3000.0, "route_walk_estimate": 400.0, "walk": {"exit": True, "tics": 600}, "route_monsters": 10,
          "monsters": 20, "monster_hp": 2000, "bosses": 0, "ammo_ratio": 2.0, "keys_needed": [], "route_monster_hp": 1000,
-         "route_ammo_damage": 4000, "route_doors": 2}
+         "route_ammo_damage": 4000, "route_doors": 2, "route_health": 50}
     r.update(kw)
     return r
 
@@ -99,9 +99,12 @@ def test_reject_reasons():
 
 def test_tiers_from_measurements():
     assert S.tier_of(measured(keys_needed=["red", "blue"])) == 4
-    assert S.tier_of(measured(keys_needed=["red"], route_monster_hp=3000, route_ammo_damage=4000)) == 4
-    assert S.tier_of(measured(keys_needed=["red"])) == 3
-    assert S.tier_of(measured(route_length=1200.0, route_doors=0, route_monsters=6)) == 1
+    assert S.tier_of(measured(keys_needed=["red"], route_monster_hp=3000, route_ammo_damage=4000)) == 4  # outgunned
+    assert S.tier_of(measured(keys_needed=["red"], route_monsters=30)) == 4  # gauntlet
+    assert S.tier_of(measured(keys_needed=["red"], route_health=0)) == 4  # no health on the way
+    assert S.tier_of(measured(keys_needed=["red"], route_monster_hp=200)) == 3
+    assert S.tier_of(measured(route_doors=0, route_monsters=20)) == 1
+    assert S.tier_of(measured(route_doors=3, route_monsters=20)) == 2  # fights, but doors and rooms to find
     assert S.tier_of(measured()) == 2
 
 
