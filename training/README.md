@@ -25,6 +25,8 @@ here; the network code it shares with training lives in `submission/` and traini
 | `doomai/watch.py` | Plays one level with the real agent and shows it at normal speed, or saves it as a video with a step-by-step review. |
 | `doomai/live.py` | Shows the current agent playing, level after level, in a window. |
 | `doomai/dashboard_data.py` | Collects test results into one file for the progress dashboard. |
+| `doomai/envs/exithint.py` | For real maps with no level solution: the walking distance to the exit through the keys still needed, read from the map's lines and sectors. Gives the optional `exit_hint` practice reward. |
+| `doomai/pool/` | A curated pool of harder real maps for practice: Obsidian-generated maps (`obsidian.py`) and community maps, each measured (`measure.py`: route, keys and locks, monsters against ammo and health, geometry, and a scripted walk to the exit with the agent's buttons), then selected, given a tier 1-4 and split train/val/heldout (`select.py`). `manifest.json` lists every candidate with its measurements and decision; `SELECTION.md` explains the choice. The WADs are not committed. |
 | `tests/` | Our tests: level maker, generator, rewards, the rules checks, and that training and the submitted agent choose the same moves. |
 
 ## Running it
@@ -39,6 +41,14 @@ PYTHONPATH=training uv run python -m doomai.spec_test --weights runs/myrun/model
 PYTHONPATH=training uv run python -m doomai.final_pick runs/myrun/model_u400.pt runs/myrun/model_u600.pt
 uv run pytest training/tests
 ```
+
+Practice on the curated pool (off by default) adds `--pool-share 0.15` to the training command: that share of
+practice episodes plays the pool's train split, each map with its own tick cap and the `exit_hint` reward
+(`--pool-exit-hint`, default 0.05; `--pool-tiers` limits the tiers). Pool maps are logged as `pool_t1`..`pool_t4`,
+apart from tiers 1-4. `--eval-pool 40` makes the background validation also play 40 maps of the pool's val split
+(`python -m doomai.evaluate --weights W --pool 40` does the same by hand, weight 0 in the score). The WADs are
+rebuilt with `python -m doomai.pool.obsidian` (Obsidian built in `~/Tools/obsidian`) and the community packs in
+`DOOM_WADS`; then `python -m doomai.pool.measure` and `python -m doomai.pool.select` redo the selection.
 
 Snapshots, logs, test results and videos go to `runs/`, which is not committed. Progress can be followed in
 TensorBoard (`tensorboard --logdir runs`).

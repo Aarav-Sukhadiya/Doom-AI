@@ -22,7 +22,8 @@ import numpy as np
 
 REPO = Path(__file__).resolve().parents[2]
 TIERS = (1, 2, 3, 4)
-TIER_WEIGHT = {0: 1.0, 1: 1.0, 2: 2.0, 3: 3.0, 4: 4.0, 9: 0.0}
+POOL_TIER_BASE = 10  # pool maps (doomai.pool) are tiers 11-14: reported separately, weight 0 in the score
+TIER_WEIGHT = {0: 1.0, 1: 1.0, 2: 2.0, 3: 3.0, 4: 4.0, 9: 0.0, 11: 0.0, 12: 0.0, 13: 0.0, 14: 0.0}
 FREEDOOM_TICKS = 4200
 
 
@@ -67,6 +68,7 @@ def _load_agent(weights: str, greedy: bool):
 def _run(job):
     tier, seed, weights, greedy, wad = job[:5]
     map_name = job[5] if len(job) > 5 else "MAP01"
+    pool_ticks = job[6] if len(job) > 6 else 0  # pool maps carry their own tick cap
     import torch
 
     torch.set_num_threads(1)
@@ -77,7 +79,7 @@ def _run(job):
     agent = _load_agent(weights, greedy)
     with tempfile.TemporaryDirectory() as tmp:
         if wad:
-            path, ticks = wad, (FREEDOOM_TICKS if tier == 9 else 2100)
+            path, ticks = wad, (pool_ticks or (FREEDOOM_TICKS if tier == 9 else 2100))
         else:
             level = generate(tier, seed, difficulty=1.0)
             path = str(write_grid_wad(level.grid, Path(tmp) / "m.wad", player_angle=level.player_angle))
@@ -93,7 +95,24 @@ def _run(job):
     return dict(info["episode_stats"], tier=tier, seed=seed, map=map_name if wad else None, terms=info["episode_terms"])
 
 
-def evaluate(weights: str, split: str = "val", per_tier: int = 20, tiers=TIERS, greedy: bool = False, procs: int = 12, freedoom: int = 0, freedoom_maps=None):
+def pool_jobs(weights: str, greedy: bool, count: int, split: str = "val", manifest=None) -> list[tuple]:
+    """Jobs for the first `count` maps of a pool split, spread over its tiers (manifest order is fixed)."""
+    from doomai.pool.manifest import pool_maps
+
+    maps = pool_maps(split, manifest)
+    by_tier: dict[int, list] = {}
+    for e in maps:
+        by_tier.setdefault(int(e["tier"]), []).append(e)
+    picked, k = [], 0
+    while len(picked) < min(count, len(maps)):
+        for t in sorted(by_tier):
+            if k < len(by_tier[t]) and len(picked) < count:
+                picked.append(by_tier[t][k])
+        k += 1
+    return [(POOL_TIER_BASE + int(e["tier"]), i, weights, greedy, e["wad"], e["map"], int(e["ticks"])) for i, e in enumerate(picked)]
+
+
+def evaluate(weights: str, split: str = "val", per_tier: int = 20, tiers=TIERS, greedy: bool = False, procs: int = 12, freedoom: int = 0, freedoom_maps=None, pool: int = 0, pool_manifest=None):
     from doomai.maps.generate import seeds_for
 
     jobs = [(t, s, weights, greedy, None) for t in tiers for s in seeds_for(split, per_tier, start=10_000 * t)]
@@ -108,14 +127,18 @@ def evaluate(weights: str, split: str = "val", per_tier: int = 20, tiers=TIERS, 
 
         iwad = str(Path(vizdoom.__file__).parent / "freedoom2.wad")
         jobs += [(9, k, weights, greedy, iwad, f"MAP{k:02d}") for k in range(freedoom_maps[0], freedoom_maps[1] + 1) if k != 31]
-    with mp.get_context("forkserver").Pool(procs) as pool:
-        results = pool.map(_run, jobs, chunksize=1)
+    if pool:
+        # The pool's held-out split is kept for a final check; validation plays its "val" split.
+        jobs += pool_jobs(weights, greedy, pool, "heldout" if split == "test" else "val", pool_manifest)
+    with mp.get_context("forkserver").Pool(procs) as workers:
+        results = workers.map(_run, jobs, chunksize=1)
     summary = {}
     weighted = sum(TIER_WEIGHT[r["tier"]] * episode_score(r) for r in results)
     summary["score"] = round(weighted / sum(TIER_WEIGHT[r["tier"]] for r in results), 3)
     for t in sorted({r["tier"] for r in results}):
         rs = [r for r in results if r["tier"] == t]
-        summary["freedoom2" if t == 9 else f"tier{t}" if t else "two_rooms"] = {
+        name = "freedoom2" if t == 9 else f"pool_t{t - POOL_TIER_BASE}" if t > POOL_TIER_BASE else f"tier{t}" if t else "two_rooms"
+        summary[name] = {
             k: round(float(np.mean([r[k] for r in rs])), 3) for k in ("exit", "dead", "kills", "sectors", "keys", "doors_opened", "steps")
         } | {"n": len(rs)}
     return summary, results
@@ -132,8 +155,11 @@ def main() -> None:
     p.add_argument("--out", default="")
     p.add_argument("--freedoom", type=int, default=0, help="also play Freedoom 2 MAP01..MAPnn (reported separately, weight 0 in the score)")
     p.add_argument("--freedoom-maps", type=int, nargs=2, default=None, metavar=("FIRST", "LAST"), help="also play Freedoom 2 MAPfirst..MAPlast")
+    p.add_argument("--pool", type=int, default=0, help="also play this many curated pool maps (val split; heldout with --split test), reported per pool tier, weight 0 in the score")
+    p.add_argument("--pool-manifest", default=None)
     args = p.parse_args()
-    summary, results = evaluate(args.weights, args.split, args.per_tier, args.tiers, args.greedy, args.procs, args.freedoom, args.freedoom_maps)
+    summary, results = evaluate(args.weights, args.split, args.per_tier, args.tiers, args.greedy, args.procs, args.freedoom, args.freedoom_maps,
+                                args.pool, args.pool_manifest)
     print(json.dumps(summary, indent=2))
     if args.out:
         Path(args.out).write_text(json.dumps({"summary": summary, "episodes": results}, indent=2))
