@@ -56,6 +56,7 @@ applies). `runs/NAME/tier_weights.json` changes the tier mix while it runs. `NOS
 | Odometry, landmarks, breadcrumbs, level map | `submission/landmarks.py` |
 | Spec-test point values | `training/doomai/spec_test.py`, `points()` |
 | Ship gates | `training/doomai/autoship.py` |
+| Curated practice pool: selection rules, tiers, tick caps | `training/doomai/pool/select.py`, `training/doomai/pool/manifest.py` |
 
 ## Known traps
 

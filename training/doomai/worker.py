@@ -27,6 +27,8 @@ COMPLEX_TIER = 6  # stats tag for the complex tier-4 variant
 PACK_TIER = 7  # stats tag for community map packs (doomai.realmaps)
 NEAR_TIER = 8  # stats tag for real-map games started near the exit (practice only)
 TELEPORT_JUMP = 96.0  # map units moved in one decision (walking covers about 30) that only a teleport explains
+POOL_TIER_BASE = 10  # stats tag for curated pool maps (doomai.pool): 10 + the tier the map was labelled with
+POOL_EXIT_HINT = 0.05  # default exit-hint shaping on pool maps (reward per 64 units closer to the exit)
 FREEDOOM_TRAIN_MAPS = 28  # Freedoom 2 MAP01-28; MAP29, 30 and 32 are held out for testing, MAP31 is a cage
 FREEDOOM1_MAPS = [f"E{e}M{m}" for e in range(1, 5) for m in range(1, 10) if f"E{e}M{m}" not in ("E2M8", "E3M8")]  # boss maps: no exit line
 REAL_MAP_SKILLS = (1, 2, 3)
@@ -79,7 +81,25 @@ def worker_main(remote, worker_id: int, envs_per_worker: int, difficulty, weight
     skill_p = practice.get("real_skill_p") or REAL_MAP_SKILL_P
     vz_dir = str(Path(__import__("vizdoom").__file__).parent) if real_maps else ""
 
+    # Curated pool (practice only, off unless practice["pool_share"] > 0). The random stream is only drawn from
+    # when the pool is on, so runs without it build exactly the levels they did before.
+    pool_share = float(practice.get("pool_share", 0.0))
+    pool = []
+    if pool_share > 0:
+        from doomai.pool.manifest import pool_maps
+
+        pool = pool_maps(practice.get("pool_split", "train"), practice.get("pool_manifest"), tiers=practice.get("pool_tiers"))
+        if not pool:
+            print(f"worker {worker_id}: no pool maps on disk for split {practice.get('pool_split', 'train')}; pool practice off", flush=True)
+    pool_reward = dict(reward_cfg or {}, exit_hint=float(practice.get("pool_exit_hint", POOL_EXIT_HINT)))
+
     def build(i):
+        if pool and build_rng.random() < pool_share:
+            e = pool[int(build_rng.integers(len(pool)))]
+            # Pool maps play at the evaluation's skill with the tick cap sized to their scripted walk.
+            env = ShapedDoomEnv(e["wad"], e["map"], episode_ticks=int(e["ticks"]), reward=pool_reward)
+            env.meta = {"pool_id": e["id"], "pool_tier": float(e["tier"]), "pool_walk": float(e["walk_ticks"])}
+            return env, POOL_TIER_BASE + int(e["tier"])
         if real_maps and build_rng.random() < freedoom_share:
             import doom_env.wrapper as wrapper
 

@@ -43,6 +43,14 @@ from doomai.worker import worker_main  # noqa: E402
 NEW_BRANCH_PREFIXES = ("slot_", "crumb_", "map_", "weapon.", "space_", "clock_", "entv_")
 
 TIER_COUNT = 4
+POOL_TIER_BASE = 10  # pool maps are logged as tiers 11-14 (doomai.worker.POOL_TIER_BASE + the map's tier)
+STAT_TIERS = list(range(1, TIER_COUNT + 5)) + [POOL_TIER_BASE + t for t in range(1, TIER_COUNT + 1)]
+
+
+def tier_label(t: int) -> str:
+    return f"pool_t{t - POOL_TIER_BASE}" if t > POOL_TIER_BASE else f"tier{t}"
+
+
 KL_BAND = (0.005, 0.03)
 
 GUIDE = """
@@ -436,6 +444,11 @@ def main(argv=None) -> None:
     p.add_argument("--aim-mask", action="store_true", help="fire only when an enemy is near the crosshair (needs --fire-mask)")
     p.add_argument("--use-release", action="store_true", help="long USE cooldown only after pressing at a door; elsewhere just one decision to release (needed for exit switches)")
     p.add_argument("--complex-share", type=float, default=0.0, help="share of tier-4 practice levels built as the complex variant (logged as tier6 / t4c); live-adjustable via complex_share in tier_weights.json")
+    p.add_argument("--pool-share", type=float, default=0.0, help="share of practice episodes on curated pool maps (doomai.pool, train split; logged as tiers 11-14, i.e. pool_t1..pool_t4); 0 = off")
+    p.add_argument("--pool-tiers", type=int, nargs="+", default=None, help="only pool maps labelled with these tiers (default all)")
+    p.add_argument("--pool-exit-hint", type=float, default=0.05, help="exit-hint shaping on pool maps: reward per 64 units closer to the exit")
+    p.add_argument("--pool-manifest", default=None, help="pool manifest (default training/doomai/pool/manifest.json)")
+    p.add_argument("--eval-pool", type=int, default=0, help="background validation also plays this many maps of the pool's val split (reported separately)")
     p.add_argument("--eval-freedoom", action="store_true", help="background validation also plays held-out Freedoom 2 MAP29, MAP30 and MAP32")
     p.add_argument("--no-tensorboard", action="store_true", help="write no TensorBoard files (the dashboard uses diag.jsonl)")
     p.add_argument("--no-cuda-graphs", action="store_true", help="run rollout decisions in eager mode (same results, slower)")
@@ -525,7 +538,9 @@ def main(argv=None) -> None:
                       tracker_cfg=config, complex_share=complex_share,
                       practice={"mechanics_share": args.mechanics_share, "tier4_ammo": args.tier4_ammo,
                                 "packs": args.packs, "real_skill_p": args.real_skill_p, "near_exit": args.near_exit,
-                                "freedoom_maps": [m.strip().upper() for m in args.freedoom_maps.split(",") if m.strip()]}, combat=combat)
+                                "freedoom_maps": [m.strip().upper() for m in args.freedoom_maps.split(",") if m.strip()],
+                                **({"pool_share": args.pool_share, "pool_tiers": args.pool_tiers, "pool_exit_hint": args.pool_exit_hint,
+                                    "pool_manifest": args.pool_manifest} if args.pool_share > 0 else {})}, combat=combat)
     W, P = args.workers, args.envs_per_worker
     B, T, L = W * P, args.rollout, args.chunk
     n_chunks = T // L
@@ -544,7 +559,7 @@ def main(argv=None) -> None:
     done_np = np.zeros((T, B), np.float32)
     boot_np = np.zeros((T, B), np.float32)  # gamma * V(last observation) where the tick cap cut an episode
 
-    tier_hist = {t: deque(maxlen=100) for t in range(1, TIER_COUNT + 5)}
+    tier_hist = {t: deque(maxlen=100) for t in STAT_TIERS}
     recent = deque(maxlen=200)
     skipped, restarts_total = 0, 0
     start = time.time()
@@ -812,7 +827,7 @@ def main(argv=None) -> None:
         w.add_scalar("ref/ev_low", 0.5, update)
         w.add_scalar("ppo/return_std", ret_norm.std, update)
         w.add_scalar("health/worker_restarts", restarts_total, update)
-        for tier in range(1, TIER_COUNT + 5):
+        for tier in STAT_TIERS:
             hist = list(tier_hist[tier])
             if tier <= TIER_COUNT and weights[tier - 1] > 0:
                 w.add_scalar(f"curriculum/difficulty_t{tier}", difficulty[tier - 1], update)
@@ -820,12 +835,13 @@ def main(argv=None) -> None:
                     w.add_scalar(f"curriculum/combat_t{tier}", combat[tier - 1], update)
             if hist and update % 5 == 0:
                 summary = tier_summary(hist)
+                label = tier_label(tier)
                 for key, v in summary.items():
                     if key != "terms":
-                        w.add_scalar(f"tier{tier}/{key}", v, update)
+                        w.add_scalar(f"{label}/{key}", v, update)
                 for key, v in summary["terms"].items():
                     w.add_scalar(f"terms_t{tier}/{key}", v, update)
-                w.add_scalar(f"tier{tier}/time_used", float(np.mean([s["steps"] / max(1.0, s.get("cap", s["steps"])) for s in hist])), update)
+                w.add_scalar(f"{label}/time_used", float(np.mean([s["steps"] / max(1.0, s.get("cap", s["steps"])) for s in hist])), update)
         if recent:
             for key in recent[-1]["terms"]:
                 w.add_scalar(f"reward_terms/{key}", float(np.mean([s["terms"].get(key, 0.0) for s in recent])), update)
@@ -836,8 +852,9 @@ def main(argv=None) -> None:
                  else f"freedoom:exit={np.mean([s['exit'] for s in tier_hist[t]]):.2f}/areas={np.mean([s['sectors'] for s in tier_hist[t]]):.0f}" if t == TIER_COUNT + 1
                  else f"t4c:exit={np.mean([s['exit'] for s in tier_hist[t]]):.2f}/keys={np.mean([s['keys'] for s in tier_hist[t]]):.1f}/dead={np.mean([s['dead'] for s in tier_hist[t]]):.2f}" if t == TIER_COUNT + 2
                  else f"packs:exit={np.mean([s['exit'] for s in tier_hist[t]]):.2f}/areas={np.mean([s['sectors'] for s in tier_hist[t]]):.0f}/dead={np.mean([s['dead'] for s in tier_hist[t]]):.2f}" if t == TIER_COUNT + 3
-                 else f"near:exit={np.mean([s['exit'] for s in tier_hist[t]]):.2f}/dead={np.mean([s['dead'] for s in tier_hist[t]]):.2f}")
-                for t in list(args.tiers) + [TIER_COUNT + 1, TIER_COUNT + 2, TIER_COUNT + 3, TIER_COUNT + 4] if tier_hist[t]
+                 else f"near:exit={np.mean([s['exit'] for s in tier_hist[t]]):.2f}/dead={np.mean([s['dead'] for s in tier_hist[t]]):.2f}" if t == TIER_COUNT + 4
+                 else f"pool{t - POOL_TIER_BASE}:exit={np.mean([s['exit'] for s in tier_hist[t]]):.2f}/dead={np.mean([s['dead'] for s in tier_hist[t]]):.2f}")
+                for t in list(args.tiers) + [TIER_COUNT + 1, TIER_COUNT + 2, TIER_COUNT + 3, TIER_COUNT + 4] + STAT_TIERS[TIER_COUNT + 4:] if tier_hist[t]
             )
             print(
                 f"[{elapsed/60:6.1f} min] update {update} steps {total_steps} {sps:5.0f}/s "
@@ -867,7 +884,8 @@ def main(argv=None) -> None:
             evaluator = (update, out, subprocess.Popen(
                 ["nice", "-n", "10", sys.executable, "-m", "doomai.evaluate", "--weights", str(snap), "--split", "val",
                  "--per-tier", str(args.eval_per_tier), "--procs", str(args.eval_procs), "--out", str(out)]
-                + (["--freedoom-maps", "29", "32"] if args.eval_freedoom else []),
+                + (["--freedoom-maps", "29", "32"] if args.eval_freedoom else [])
+                + (["--pool", str(args.eval_pool)] + (["--pool-manifest", args.pool_manifest] if args.pool_manifest else []) if args.eval_pool else []),
                 cwd=str(REPO), env=dict(os.environ, PYTHONPATH=str(REPO / "training")),
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
         if evaluator is not None and evaluator[2].poll() is not None:
@@ -884,6 +902,8 @@ def main(argv=None) -> None:
                 if "freedoom2" in summary:
                     for key in ("exit", "dead", "kills", "sectors", "doors_opened"):
                         w.add_scalar(f"eval/freedoom_{key}", summary["freedoom2"][key], ev_update)
+                for key in [k for k in summary if k.startswith("pool")]:
+                    w.add_scalar(f"eval/{key}_exit", summary[key]["exit"], ev_update)
                 print(f"validation score at update {ev_update}: {summary['score']}", flush=True)
 
     ck = {

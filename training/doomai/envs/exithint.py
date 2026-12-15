@@ -41,7 +41,17 @@ EXITS = {11, 51, 52, 124, 197, 198}
 # 125, 126 and 264-269 teleport monsters only.
 TELEPORTS = {39, 97, 174, 195, 207, 208, 209, 210}
 LINE_TELEPORTS = {243, 244, 262, 263}  # Boom: to the other line with the same tag
+# Tagged specials that never move the tagged sector's floor or ceiling: teleports (the tag marks the landing),
+# light changes, and Boom transfers (light, friction, wind, fake heights, translucency, sky) and scrollers.
+STILL = (TELEPORTS | LINE_TELEPORTS | {125, 126, 269}
+         | {12, 13, 17, 35, 79, 80, 81, 104, 138, 139, 156, 157, 169, 170, 171, 172, 173, 192, 193, 194}
+         | {213, 214, 215, 216, 217, 218, 223, 224, 225, 226, 227, 242, 250, 251, 252, 253, 254, 255, 260, 261, 271, 272})
 STAIRS = {7, 8, 100, 127, 256, 257, 258, 259}  # build stairs: only the first step is tagged
+# Boom generalized line types (p_spec.h): stairs 0x3000-0x33FF, lifts 0x3400-0x37FF, locked doors 0x3800-0x3BFF,
+# doors 0x3C00-0x3FFF. (The real-maps branch read 0x3400 as stairs and 0x3C00 as locked doors, which made every
+# Boom generalized door a lock and every generalized lift a staircase.)
+BOOM_STAIRS = (0x3000, 0x3400)
+BOOM_LOCKED = (0x3800, 0x3C00)
 TELEPORT_DEST = 14
 # Tick caps on real maps (practice, validation, the spec test and the watch tools; none uses a fixed cap): time to walk the route
 # to the exit (through the keys) SLACK times over, for searching and fighting, plus a fixed allowance.
@@ -97,9 +107,12 @@ class ExitHint:
             back = sides[sb] if sb != 0xFFFF and sb < len(sides) else -1
             lines.append((verts[v1], verts[v2], flags, special, ltag, front, back))
 
+        # Kept for doomai.pool (map measurements and the scripted route walk).
+        self.lines, self.floor, self.ceil, self.tag = lines, floor, ceil, tag
         moving = np.zeros(n, bool)
+        self.moving = moving
         for a, b, flags, special, ltag, front, back in lines:
-            if special and ltag:
+            if special and ltag and special not in STILL and special not in EXITS:
                 moving |= tag == ltag
             if special in MANUAL_DOORS or (special >= 0x2F80 and not ltag):
                 for s in (front, back):
@@ -112,7 +125,7 @@ class ExitHint:
             if front >= 0 and back >= 0 and front != back:
                 step_after[front].append(back)
         for a, b, flags, special, ltag, front, back in lines:
-            if ltag and (special in STAIRS or 0x3400 <= special < 0x3800):
+            if ltag and (special in STAIRS or BOOM_STAIRS[0] <= special < BOOM_STAIRS[1]):
                 todo = list(np.flatnonzero(tag == ltag))
                 while todo:
                     cur = todo.pop()
@@ -142,7 +155,7 @@ class ExitHint:
             colour, behind = LOCKED_MANUAL.get(special, 0), True
             if not colour and special in LOCKED_REMOTE:
                 colour, behind = LOCKED_REMOTE[special], False
-            if not colour and 0x3C00 <= special < 0x4000:
+            if not colour and BOOM_LOCKED[0] <= special < BOOM_LOCKED[1]:
                 colour, behind = BOOM_LOCK.get((special & 0x01C0) >> 6, 0), (special & 7) in (6, 7)
             if not colour:
                 continue
@@ -272,6 +285,11 @@ class ExitHint:
         self._tele_in = tele_in
         self._fields: dict[int, tuple[np.ndarray, list]] = {}
         self._next: dict[int, tuple[np.ndarray, np.ndarray]] = {}
+        self._sources: dict[int, list] = {}
+        # Straight walks between way points of a sector are allowed unless _vis says otherwise: doomai.pool adds
+        # corner points and line-of-sight masks for non-convex sectors (sector -> member x member bool matrix).
+        self._vis: dict[int, np.ndarray] = {}
+        self._vis_pos = np.zeros(len(px), np.int64)
         self._key_sector: list[int] | None = None
         dist, _ = self._field(RED | BLUE | YELLOW)
         self.dist = dist
@@ -325,15 +343,41 @@ class ExitHint:
             rest = self.potential(ks, x, y, held | colour)
             if rest is not None:
                 sources[ks].append((x, y, -rest))
+        R, nxt = self._dijkstra(sources, held)
+        dist = np.full(n, np.inf)
+        ways: list[np.ndarray] = []
+        px, py, members = self._px, self._py, self._members
+        for s in range(n):
+            m = members[s][np.isfinite(R[members[s]])]
+            rows = np.concatenate([np.array(sources[s], np.float64).reshape(-1, 3), np.stack([px[m], py[m], R[m]], 1)])
+            ways.append(rows)
+            if len(rows):
+                dist[s] = float(np.min(np.hypot(rows[:, 0] - centre[s, 0], rows[:, 1] - centre[s, 1]) + rows[:, 2]))
+        self._fields[held] = (dist, ways)
+        self._next[held] = (R, nxt)
+        self._sources[held] = sources
+        return dist, ways
+
+    def _dijkstra(self, sources: list, held: int, closed=None) -> tuple[np.ndarray, np.ndarray]:
+        """Remaining distance R of every way point to the nearest source (per sector, rows (x, y, remaining)) and
+        the next way point on that shortest way (-1: the way ends at a source in the point's own sector).
+        Sectors in `closed` cannot be entered, like a sector locked to a key not held."""
         allowed = (self.lock & ~held) == 0
+        if closed:
+            allowed = allowed.copy()
+            allowed[list(closed)] = False
         px, py, psec, members = self._px, self._py, self._psec, self._members
+        n = self.n
         R = np.full(len(px), np.inf)
         nxt = np.full(len(px), -1)  # the next way point on the shortest way out (-1: a source)
         for s in range(n):
             if sources[s] and len(members[s]):
                 m = members[s]
                 src = np.array(sources[s], np.float64)
-                R[m] = np.min(np.hypot(px[m, None] - src[None, :, 0], py[m, None] - src[None, :, 1]) + src[None, :, 2], axis=1)
+                d = np.hypot(px[m, None] - src[None, :, 0], py[m, None] - src[None, :, 1]) + src[None, :, 2]
+                if s in self._vis:  # doomai.pool: only way points the source can see in a non-convex sector
+                    d = np.where(np.stack([self._visible_from(s, sx, sy) for sx, sy, _r in sources[s]], 1), d, np.inf)
+                R[m] = np.min(d, axis=1)
         heap = [(float(R[i]), int(i)) for i in np.flatnonzero(np.isfinite(R))]
         heapq.heapify(heap)
         done = np.zeros(len(px), bool)
@@ -346,6 +390,8 @@ class ExitHint:
             m = members[t]  # walking within the sector (also inside a locked one the player is already in)
             cand = d + np.hypot(px[m] - px[u], py[m] - py[u])
             better = cand < R[m]
+            if t in self._vis:
+                better &= self._vis[t][self._vis_pos[u]]
             for v, c in zip(m[better], cand[better]):
                 R[v] = c
                 nxt[v] = u
@@ -362,17 +408,11 @@ class ExitHint:
                     R[v] = d
                     nxt[v] = u
                     heapq.heappush(heap, (d, v))
-        dist = np.full(n, np.inf)
-        ways: list[np.ndarray] = []
-        for s in range(n):
-            m = members[s][np.isfinite(R[members[s]])]
-            rows = np.concatenate([np.array(sources[s], np.float64).reshape(-1, 3), np.stack([px[m], py[m], R[m]], 1)])
-            ways.append(rows)
-            if len(rows):
-                dist[s] = float(np.min(np.hypot(rows[:, 0] - centre[s, 0], rows[:, 1] - centre[s, 1]) + rows[:, 2]))
-        self._fields[held] = (dist, ways)
-        self._next[held] = (R, nxt)
-        return dist, ways
+        return R, nxt
+
+    def _visible_from(self, sector: int, x: float, y: float) -> np.ndarray:
+        """Which way points of `sector` (members order) can be walked to straight from (x, y)."""
+        return np.ones(len(self._members[sector]), bool)
 
     def start_distance(self) -> float | None:
         """Walking distance from the player start to an exit, through the keys it needs (None if unknown)."""
