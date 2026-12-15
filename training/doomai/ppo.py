@@ -383,6 +383,7 @@ def main(argv=None) -> None:
     p.add_argument("--hard-share", type=float, default=0.0, help="share of practice levels generated at full difficulty")
     p.add_argument("--fire-mask", action="store_true", help="block ATTACK when no enemy is in view (action mask from observation fields)")
     p.add_argument("--freedoom-share", type=float, default=0.0, help="share of practice episodes on real Freedoom 2 levels MAP01-MAP20 (logged as tier5)")
+    p.add_argument("--freedoom-maps", default="", help="comma list of real maps practice may use (MAP01.. from Freedoom 2, E1M1.. from Freedoom 1); empty = all practice maps")
     p.add_argument("--mechanics-share", type=float, default=0.0, help="share of tier 2-4 practice levels with lifts, remote switches and gates, and teleporters")
     p.add_argument("--tier4-ammo", type=int, default=0, help="extra ammo pickups added to every tier-4 practice level (test levels unchanged)")
     p.add_argument("--freedoom-ticks", type=int, default=4200, help="tick cap for practice games on real Freedoom maps")
@@ -471,7 +472,8 @@ def main(argv=None) -> None:
     workers = Workers(args.workers, args.envs_per_worker, difficulty, weights, args.seed * 1000, map_dir,
                       reward={"subgoal": args.subgoal}, hard_share=args.hard_share, freedoom_share=args.freedoom_share,
                       entity_range=args.entity_range, mapping=args.map, complex_share=complex_share,
-                      practice={"mechanics_share": args.mechanics_share, "tier4_ammo": args.tier4_ammo, "freedoom_ticks": args.freedoom_ticks}, combat=combat)
+                      practice={"mechanics_share": args.mechanics_share, "tier4_ammo": args.tier4_ammo, "freedoom_ticks": args.freedoom_ticks,
+                                "freedoom_maps": [m.strip().upper() for m in args.freedoom_maps.split(",") if m.strip()]}, combat=combat)
     W, P = args.workers, args.envs_per_worker
     B, T, L = W * P, args.rollout, args.chunk
     n_chunks = T // L

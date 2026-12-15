@@ -58,6 +58,10 @@ def worker_main(remote, worker_id: int, envs_per_worker: int, difficulty, weight
         real_maps = [(str(vz / "freedoom2.wad"), f"MAP{k:02d}") for k in range(1, FREEDOOM_TRAIN_MAPS + 1)]
         if (vz / "freedoom1.wad").exists():
             real_maps += [(str(vz / "freedoom1.wad"), m) for m in FREEDOOM1_MAPS]
+        if practice.get("freedoom_maps"):  # an explicit list overrides the default practice set
+            by_name = {m: (str(vz / "freedoom2.wad"), m) for m in (f"MAP{k:02d}" for k in range(1, 33))}
+            by_name.update({m: (str(vz / "freedoom1.wad"), m) for m in FREEDOOM1_MAPS})
+            real_maps = [by_name[m] for m in practice["freedoom_maps"]]
 
     def build(i):
         if real_maps and build_rng.random() < freedoom_share:
