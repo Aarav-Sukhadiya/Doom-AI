@@ -37,7 +37,6 @@ os.environ.setdefault("OMP_NUM_THREADS", "1")
 
 REPO = Path(__file__).resolve().parents[2]
 OUT = REPO / "runs" / "best_attempts"
-FREEDOOM_TICKS = 4200
 HARD_MAPS = (
     ("tier4_40223", 4, 40223, None),
     ("tier4_40051", 4, 40051, None),
@@ -55,7 +54,10 @@ def map_files(name: str, tier: int, seed: int, freedoom_map) -> tuple[str, str, 
     if freedoom_map:
         import vizdoom
 
-        return str(Path(vizdoom.__file__).parent / "freedoom2.wad"), freedoom_map, FREEDOOM_TICKS
+        from doomai.envs.exithint import ExitHint
+
+        wad = str(Path(vizdoom.__file__).parent / "freedoom2.wad")
+        return wad, freedoom_map, ExitHint(wad, freedoom_map).ticks()  # sized to the map's route to the exit
     from doomai.maps.generate import generate
     from doomai.maps.grid import write_grid_wad
 

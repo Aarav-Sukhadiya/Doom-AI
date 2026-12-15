@@ -65,9 +65,10 @@ def main() -> None:
                 wad = str(write_grid_wad(level.grid, Path(tmp) / f"l{n % 2}.wad", player_angle=level.player_angle))
                 map_name, ticks, name = "MAP01", level.episode_ticks, f"tier {a} test level {b}"
             else:
-                wad, map_name, ticks, name = a, b, 4200, f"Freedoom 2 {b}"
+                wad, map_name, ticks, name = a, b, 0, f"Freedoom 2 {b}"  # 0: sized to the map
             lmp = Path(tmp) / f"l{n % 2}.lmp"
             stats, _ = play(agent, wad, map_name, ticks, lmp, seed=n)
+            ticks = int(stats["ticks"])
             result = "EXIT" if stats["exit"] else "died" if stats["dead"] else "out of time"
             print(f"{name}: {result} after {stats['steps'] * 4 / 35:.0f} s, kills {stats['kills']:.0f}, keys {stats['keys']:.0f}, "
                   f"doors {stats['doors_opened']:.0f}, areas {stats['sectors']:.0f}", flush=True)

@@ -228,3 +228,6 @@ graphify-out/
 
 # Training runs, checkpoints and generated maps
 runs/
+
+# ViZDoom map cache written to the working directory
+_vizdoom/

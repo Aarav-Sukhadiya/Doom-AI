@@ -23,7 +23,6 @@ import numpy as np
 REPO = Path(__file__).resolve().parents[2]
 TIERS = (1, 2, 3, 4)
 TIER_WEIGHT = {0: 1.0, 1: 1.0, 2: 2.0, 3: 3.0, 4: 4.0, 9: 0.0}
-FREEDOOM_TICKS = 4200
 
 
 def episode_score(r: dict) -> float:
@@ -77,12 +76,12 @@ def _run(job):
     agent = _load_agent(weights, greedy)
     with tempfile.TemporaryDirectory() as tmp:
         if wad:
-            path, ticks = wad, (FREEDOOM_TICKS if tier == 9 else 2100)
+            path, ticks = wad, 2100  # two_rooms.wad: its official cap; real maps (tier 9) get theirs below
         else:
             level = generate(tier, seed, difficulty=1.0)
             path = str(write_grid_wad(level.grid, Path(tmp) / "m.wad", player_angle=level.player_angle))
             ticks = level.episode_ticks
-        env = ShapedDoomEnv(path, map_name, episode_ticks=ticks)
+        env = ShapedDoomEnv(path, map_name, episode_ticks=ticks, auto_ticks=tier == 9)  # real maps: cap sized to the map
         obs, _ = env.reset(seed=seed)
         agent.reset()
         while True:

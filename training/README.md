@@ -40,6 +40,13 @@ PYTHONPATH=training uv run python -m doomai.final_pick runs/myrun/model_u400.pt 
 uv run pytest training/tests
 ```
 
+Large real maps (see ARCHITECTURE.md section 3): `--coarse-map --memo --clock --ent-vel --teleport` add inputs
+(start from an older run with `--init`, which accepts the new branches as missing); `--exit-hint 0.25` pays for
+walking toward the exit through the keys it needs; `--near-exit 0.4` starts that share of real-map games near the
+exit (tier 8). Every real map gets a tick cap sized to its walk from the start to the exit through the keys
+(`ExitHint.ticks`: 2100 + 4 x walking time, 4200-21000; near-exit starts from their own distance; 8400 when no
+route is known), in practice, validation, the spec test and the watch tools alike. There is no fixed real-map cap.
+
 Snapshots, logs, test results and videos go to `runs/`, which is not committed. Progress can be followed in
 TensorBoard (`tensorboard --logdir runs`).
 

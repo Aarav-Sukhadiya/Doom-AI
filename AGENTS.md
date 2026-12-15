@@ -21,7 +21,8 @@ their frozen copy of `env/` on unseen maps. Everything under `training/` builds 
 - Trainer and agent parity: both build inputs with `submission/doomobs.observe` and the same `LandmarkTracker`
   settings, and must choose the same actions (`training/tests/test_parity.py`). Change both sides together.
 - New network inputs are residual branches with a zero-initialised output layer, named with a prefix that
-  `ppo.py --init` accepts as missing (`slot_`, `crumb_`, `map_`, `weapon.`, `space_`), and switched on by a config key.
+  `ppo.py --init` accepts as missing (`NEW_BRANCH_PREFIXES`: `slot_`, `crumb_`, `map_`, `weapon.`, `space_`, `clock_`,
+  `entv_`), and switched on by a config key read in `DoomNet.from_config` and `LandmarkTracker.from_config`.
 - `submission/weights/config.json` decides which branches the agent builds; weights load with `strict=True`.
 - Weights are stored with Git LFS (`git lfs ls-files` must list `submission/weights/model.pt`).
 - `runs/` is not committed. Snapshots, logs, test results and videos live there.
@@ -49,7 +50,7 @@ applies). `runs/NAME/tier_weights.json` changes the tier mix while it runs. `NOS
 | --- | --- |
 | Rewards | `training/doomai/envs/shaped.py`, `REWARD` |
 | PPO and curriculum settings | `training/doomai/ppo.py` arguments |
-| Level tiers, seeds, tick caps | `training/doomai/maps/generate.py` |
+| Level tiers, seeds, tick caps | `training/doomai/maps/generate.py`; real maps: `training/doomai/envs/exithint.py`, `ExitHint.ticks` |
 | Observation encoding, action heads, USE cooldown | `submission/doomobs.py` |
 | Network | `submission/doomnet.py` |
 | Odometry, landmarks, breadcrumbs, level map | `submission/landmarks.py` |
@@ -66,3 +67,14 @@ applies). `runs/NAME/tier_weights.json` changes the tier mix while it runs. `NOS
 - Validation (20 levels per tier) and the spec test (25) are noisy: one tier moves about 9 points between runs.
   Compare candidates on 100 levels per tier before replacing the submitted agent.
 - Freedoom 2 MAP31 starts the player in a cage it cannot leave.
+- `submission/` may not contain `atan2` anywhere (`test_compliance.py` scans for it), even for preprocessing.
+- Near-exit practice starts (`--near-exit`) move the player with the `warp` console command and collect keys by
+  warping onto them; some keys cannot be collected that way, so the start is chosen from the keys actually held.
+  Those games are logged as tier 8 and are not comparable to tiers 5 and 7. Only spots and keys connected to the
+  last player 1 start are used: earlier player 1 starts are voodoo dolls, which some maps (the `gd` pack) keep in a
+  sealed room beside the exit line.
+- Some real maps cannot be finished by walking to an exit (the `gd` deathmatch pack, whose exit lines sit in sealed
+  rooms for a scripted voodoo doll; requiem MAP21, av MAP30; Freedoom 1 E2M8 and E3M8, boss maps). They are left out
+  of practice (`realmaps.PACKS`, `realmaps.BROKEN`, `worker.FREEDOOM1_MAPS`); check a new pack with
+  `ExitHint(wad, map).route(*hint.start)` before adding it.
+- Teleport specials 125, 126 and 264-269 move monsters only; the exit hint must not route the player through them.
