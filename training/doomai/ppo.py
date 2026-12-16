@@ -559,6 +559,7 @@ def main(argv=None) -> None:
     p.add_argument("--eval-freedoom", action="store_true", help="background validation also plays held-out Freedoom 2 MAP29, MAP30 and MAP32")
     p.add_argument("--no-tensorboard", action="store_true", help="write no TensorBoard files (the dashboard uses diag.jsonl)")
     p.add_argument("--no-cuda-graphs", action="store_true", help="run rollout decisions in eager mode (same results, slower)")
+    p.add_argument("--lstm", action="store_true", help="LSTM memory instead of the GRU (config key rnn; needs a fresh start or an LSTM checkpoint)")
     p.add_argument("--pipe-obs", action="store_true", help="send observations through the worker pipes (pickled) instead of shared memory (same data, slower)")
     args = p.parse_args(argv)
     if args.rollout % args.chunk:
@@ -585,7 +586,7 @@ def main(argv=None) -> None:
     config = {"slots": args.slots, "hidden": 256, "fire_mask": args.fire_mask, "entity_range": args.entity_range, "crumbs": args.crumbs, "map": args.map,
               "weapon": args.weapon, "space": args.space, "use_release": args.use_release, "aim_mask": args.aim_mask,
               "coarse_map": args.coarse_map, "memo": args.memo, "clock": args.clock, "ent_vel": args.ent_vel, "teleport": args.teleport,
-              "weapon_mask": args.weapon_mask}
+              "weapon_mask": args.weapon_mask, "rnn": "lstm" if args.lstm else "gru"}
     net = DoomNet.from_config(config).to(device)
     if device.type == "cuda":
         # Channels-last convolutions: cuDNN's tensor-core kernels use this layout, so it stops converting the
@@ -674,7 +675,7 @@ def main(argv=None) -> None:
     ret_acc = np.zeros(B, np.float64)
     disc_ret = np.zeros(B, np.float64)
     # Rollout storage (T, B, ...): GPU buffers made on the first decision and overwritten every update.
-    rb: dict = {"obs": {}, "h": torch.zeros(n_chunks, B, net.hidden, device=device)}
+    rb: dict = {"obs": {}, "h": torch.zeros(n_chunks, B, net.state_size, device=device)}
     decide = Decide(net, graphs=device.type == "cuda" and not args.no_cuda_graphs)
     rew_np = np.zeros((T, B), np.float32)
     done_np = np.zeros((T, B), np.float32)

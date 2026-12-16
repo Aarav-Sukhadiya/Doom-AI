@@ -13,7 +13,7 @@ Inputs (all ego-centric, as the official wrapper provides them):
   slots     landmark memory (landmarks.py): where keys, locked doors, doors and pickups were seen,
             relative to the agent now; read by learned attention and added to the GRU input through a
             zero-initialised layer, so turning it on leaves an existing policy unchanged at first
-A GRU carries short-term memory between decisions. The action head is factorised into five small
+A GRU (or an LSTM, config key rnn) carries short-term memory between decisions. The action head is factorised into five small
 choices (move, strafe, turn, attack, use); weapon switching is left to the engine's auto-switch.
 """
 
@@ -91,11 +91,16 @@ class DoomNet(nn.Module):
                    crumbs=bool(config.get("crumbs", False)), mapping=bool(config.get("map", False)),
                    weapon=bool(config.get("weapon", False)), space=bool(config.get("space", False)),
                    coarse_map=bool(config.get("coarse_map", False)), memo=bool(config.get("memo", False)),
-                   clock=bool(config.get("clock", False)), ent_vel=bool(config.get("ent_vel", False)))
+                   clock=bool(config.get("clock", False)), ent_vel=bool(config.get("ent_vel", False)),
+                   rnn=str(config.get("rnn", "gru")))
 
     def __init__(self, hidden: int = 256, slots: bool = False, crumbs: bool = False, mapping: bool = False, weapon: bool = False, space: bool = False,
-                 coarse_map: bool = False, memo: bool = False, clock: bool = False, ent_vel: bool = False):
+                 coarse_map: bool = False, memo: bool = False, clock: bool = False, ent_vel: bool = False,
+                 rnn: str = "gru"):
         super().__init__()
+        if rnn not in ("gru", "lstm"):
+            raise ValueError(f"unknown rnn {rnn!r}")
+        self.rnn = rnn
         self.use_coarse = coarse_map
         self.use_memo = memo
         self.use_clock = clock
@@ -167,7 +172,15 @@ class DoomNet(nn.Module):
             self.entv_embed = nn.Embedding(NUM_ENTITY_TYPES, 8)
             self.entv_mlp = nn.Sequential(nn.Linear(NUM_ENTITY_FEATURES + 2 + 8, 64), nn.ReLU(), nn.Linear(64, 64), nn.ReLU())
             self.entv_out = _zero_linear(128, hidden)
-        self.gru = nn.GRUCell(hidden, hidden)
+        if rnn == "lstm":
+            # The recurrent state is one tensor (B, 2H): the LSTM's output h, then its cell c.
+            self.lstm = nn.LSTMCell(hidden, hidden)
+            with torch.no_grad():  # forget-gate bias 1 (gate order i, f, g, o): keep the cell by default at the start
+                self.lstm.bias_ih[hidden : 2 * hidden].fill_(1.0)
+                self.lstm.bias_hh[hidden : 2 * hidden].zero_()
+        else:
+            self.gru = nn.GRUCell(hidden, hidden)
+        self.state_size = hidden * (2 if rnn == "lstm" else 1)
         self.policy = nn.Linear(hidden, sum(HEAD_SIZES[:WEAPON_HEAD]))
         if weapon:
             # "Next weapon" head: starts almost never pressing (about once every 150 decisions),
@@ -183,7 +196,15 @@ class DoomNet(nn.Module):
         nn.init.zeros_(self.value.bias)
 
     def initial_state(self, batch: int, device=None) -> torch.Tensor:
-        return torch.zeros(batch, self.hidden, device=device)
+        return torch.zeros(batch, self.state_size, device=device)
+
+    def recur(self, z: torch.Tensor, state: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        """One recurrent step: returns the features the heads read (B, H) and the next state (B, state_size)."""
+        if self.rnn == "lstm":
+            h, c = self.lstm(z, (state[:, : self.hidden], state[:, self.hidden :]))
+            return h, torch.cat([h, c], dim=1)
+        h = self.gru(z, state)
+        return h, h
 
     def encode(self, x: dict[str, torch.Tensor], prev_action: torch.Tensor) -> torch.Tensor:
         img = self.img_fc(self.cnn(x["image"].float() / 255.0)).relu()
@@ -251,9 +272,9 @@ class DoomNet(nn.Module):
         return logits, self.value(h).squeeze(-1)
 
     def forward(self, x, prev_action, h, use_allowed):
-        """One step: returns per-head logits (B, 13), value (B,), next hidden (B, H)."""
-        h = self.gru(self.encode(x, prev_action), h)
-        logits, value = self.heads(h, use_allowed, x.get("attack_ok"), x.get("weapon_ok"))
+        """One step: returns per-head logits (B, 13), value (B,), next state (B, state_size)."""
+        out, h = self.recur(self.encode(x, prev_action), h)
+        logits, value = self.heads(out, use_allowed, x.get("attack_ok"), x.get("weapon_ok"))
         return logits, value, h
 
     def forward_sequence(self, x, prev_action, h, use_allowed, dones):
@@ -263,8 +284,8 @@ class DoomNet(nn.Module):
         feats = self.encode(flat, prev_action.reshape(L * N, -1)).reshape(L, N, -1)
         hs = []
         for t in range(L):
-            h = self.gru(feats[t], h)
-            hs.append(h)
+            out, h = self.recur(feats[t], h)
+            hs.append(out)
             h = h * (1.0 - dones[t]).unsqueeze(-1)
         hs = torch.stack(hs).reshape(L * N, -1)
         attack_ok = flat.get("attack_ok")

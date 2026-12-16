@@ -75,7 +75,8 @@ can be added to a trained agent without changing its behaviour at first: breadcr
 trunk as query), remembered keys and doors (`slot_memo_*`, their own attention), clock (`clock_*`) and unclipped
 entity velocities (`entv_*`). `DoomNet.from_config` and `LandmarkTracker.from_config` build both from the same
 config, so the trainer and the agent cannot disagree about which inputs exist. A GRU
-(256) carries memory between decisions. Heads: one linear layer for the five original action heads, a separate
+(256) carries memory between decisions; with config key `rnn: "lstm"` (trainer flag `--lstm`, fresh runs only) an
+LSTM (256, forget-gate bias 1) does instead, and the carried state is its h and c side by side (512). Heads: one linear layer for the five original action heads, a separate
 zero-initialised layer for next weapon, and a value head used only in training. The submitted config enables every
 branch (`submission/weights/config.json`). Inference takes about 2 ms per decision on one CPU thread.
 

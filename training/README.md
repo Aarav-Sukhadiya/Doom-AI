@@ -51,6 +51,9 @@ exit (tier 10). Every real map gets a tick cap sized to its walk from the start 
 (`ExitHint.ticks`: 2100 + 4 x walking time, 4200-21000; near-exit starts from their own distance; 8400 when no
 route is known), in practice, validation, the spec test and the watch tools alike. There is no fixed real-map cap.
 
+`--lstm` swaps the GRU memory for an LSTM (config key `rnn`). It changes the network's core, so it needs a fresh run:
+`--init` and `--resume` refuse a GRU checkpoint, and a resumed LSTM run must be given `--lstm` again.
+
 Community map packs (`--packs`, and the community maps in the curated pool) are third-party files kept out of this
 repository. `PYTHONPATH=training uv run python -m doomai.fetch_wads` downloads them from the idgames archive into
 `DOOM_WADS` (default `~/Projects/Python_Projects/doom-wads`), checking each zip's size and SHA-256 first.

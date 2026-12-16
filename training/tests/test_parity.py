@@ -54,16 +54,17 @@ def agent_actions(agent, env, seed, steps):
 
 @pytest.mark.parametrize("tier,slots,crumbs,mapping,weapon", [(2, False, False, False, False), (3, True, False, False, False), (4, True, True, False, False), (4, True, True, True, False), (1, True, True, True, True)])
 @pytest.mark.parametrize("space", [False, True])
-def test_trainer_and_submitted_agent_choose_identical_actions(tier, slots, crumbs, mapping, weapon, space, tmp_path, monkeypatch):
+@pytest.mark.parametrize("rnn", ["gru", "lstm"])
+def test_trainer_and_submitted_agent_choose_identical_actions(tier, slots, crumbs, mapping, weapon, space, rnn, tmp_path, monkeypatch):
     torch.manual_seed(7)
-    net = DoomNet(slots=slots, crumbs=crumbs, mapping=mapping, weapon=weapon, space=space).eval()
+    net = DoomNet(slots=slots, crumbs=crumbs, mapping=mapping, weapon=weapon, space=space, rnn=rnn).eval()
     with torch.no_grad():
         for p in net.parameters():
             p.add_(torch.randn_like(p) * 0.05)
     weights = tmp_path / "w"
     weights.mkdir()
     torch.save(net.state_dict(), weights / "model.pt")
-    (weights / "config.json").write_text(json.dumps({"greedy": True, "slots": slots, "crumbs": crumbs, "map": mapping, "weapon": weapon, "space": space, "fire_mask": True, "weapon_mask": weapon}))
+    (weights / "config.json").write_text(json.dumps({"greedy": True, "slots": slots, "crumbs": crumbs, "map": mapping, "weapon": weapon, "space": space, "fire_mask": True, "weapon_mask": weapon, "rnn": rnn}))
 
     import importlib.util
 
