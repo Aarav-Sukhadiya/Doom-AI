@@ -138,3 +138,22 @@ def test_each_new_input_branch_starts_as_a_no_op(flag):
         a, b = base(x, prev, h, allowed), new(x, prev, h, allowed)
     for u, v in zip(a, b):
         assert torch.equal(u, v)
+
+
+def test_pack_tier_summary_logs_to_tensorboard(tmp_path):
+    """Community-pack games carry a pack (and skill): the summary then breaks results down per pack for the
+    dashboard. Those breakdowns are not scalars; TensorBoard logging must skip them, not crash the run."""
+    from torch.utils.tensorboard import SummaryWriter
+
+    from doomai.ppo import tier_scalars, tier_summary
+
+    game = {"exit": 0.0, "dead": 1.0, "steps": 300, "cap": 2100, "keys": 0.0, "sectors": 8.0, "kills": 2.0, "terms": {"exit_hint": 0.5}}
+    hist = [dict(game, pack="scythe", skill=3), dict(game, pack="requiem", skill=4, exit=1.0, dead=0.0)]
+    summary = tier_summary(hist)
+    assert isinstance(summary["by_pack"], dict) and isinstance(summary["by_skill"], dict)
+    scalars = tier_scalars(summary)
+    assert "by_pack" not in scalars and "terms" not in scalars and scalars["games"] == 2.0
+    w = SummaryWriter(str(tmp_path))
+    for key, v in scalars.items():
+        w.add_scalar(f"packs/{key}", v, 5)
+    w.close()

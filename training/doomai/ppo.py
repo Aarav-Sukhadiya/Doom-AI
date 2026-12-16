@@ -161,6 +161,12 @@ def tier_summary(hist: list) -> dict:
     return out
 
 
+def tier_scalars(summary: dict) -> dict:
+    """The plain numbers of a tier_summary, for TensorBoard: not the reward terms (logged apart) nor the per-pack
+    and per-skill breakdowns (nested dicts, kept for the status file and the dashboard)."""
+    return {k: v for k, v in summary.items() if k != "terms" and not isinstance(v, dict)}
+
+
 def carry_over(net, opt, checkpoint: dict, new_names: set) -> None:
     """--init from a full checkpoint: give every parameter that existed before its Adam moments back.
     A fresh Adam moves every weight by about the learning rate on its first steps, whatever the gradient,
@@ -836,9 +842,8 @@ def main(argv=None) -> None:
             if hist and update % 5 == 0:
                 summary = tier_summary(hist)
                 label = tier_label(tier)
-                for key, v in summary.items():
-                    if key != "terms":
-                        w.add_scalar(f"{label}/{key}", v, update)
+                for key, v in tier_scalars(summary).items():
+                    w.add_scalar(f"{label}/{key}", v, update)
                 for key, v in summary["terms"].items():
                     w.add_scalar(f"terms_t{tier}/{key}", v, update)
                 w.add_scalar(f"{label}/time_used", float(np.mean([s["steps"] / max(1.0, s.get("cap", s["steps"])) for s in hist])), update)
