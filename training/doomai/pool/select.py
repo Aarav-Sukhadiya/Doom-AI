@@ -35,7 +35,10 @@ Balance and split
   adding most new geometry and source coverage (stairs, lifts, height range, off-grid walls, teleporters,
   non-convex rooms, theme / pack), ties broken by a fixed hash of the id. The rest are recorded as
   "spare" (they pass every rule; raise TIER_CAP to use them). Community maps that pass are always kept.
-  Kept maps are split per tier and source 70 / 15 / 15 into train / val / heldout by a hash of SPLIT_SEED and the id.
+  Kept Obsidian maps are split per tier 70 / 15 / 15 into train / val / heldout by a hash of SPLIT_SEED and the id.
+  Kept community maps follow realmaps.held_out (every fifth map of a pack): those are heldout, the rest train, so a
+  map the spec test plays as unseen (tier 10) is never practised on here, and one --packs practises on is never
+  scored as heldout.
 """
 
 from __future__ import annotations
@@ -149,9 +152,14 @@ def balance(rows: list[dict], cap: int) -> tuple[list[dict], list[dict]]:
 
 
 def split(rows: list[dict]) -> None:
+    from doomai.realmaps import held_out
+
     groups: dict[tuple, list[dict]] = {}
     for r in rows:
-        groups.setdefault((r["tier"], r["source"] == "obsidian"), []).append(r)
+        if r["source"] != "obsidian":  # community maps: the realmaps split, so the spec test's unseen maps stay unseen
+            r["split"] = "heldout" if held_out(r["map"]) else "train"
+            continue
+        groups.setdefault(r["tier"], []).append(r)
     for _g, rs in groups.items():
         rs.sort(key=lambda r: _hash(SPLIT_SEED, r["id"]))
         n = len(rs)

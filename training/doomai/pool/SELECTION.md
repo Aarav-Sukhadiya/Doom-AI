@@ -1,6 +1,6 @@
 # Curated practice pool: selection report
 
-Built 2026-12-12 by `python -m doomai.pool.select` from `measurements.jsonl`. Rules: the docstring of `training/doomai/pool/select.py`; data: `manifest.json` / `manifest.csv` (every candidate with its measurements, decision and reason).
+Built 2026-12-16 by `python -m doomai.pool.select` from `measurements.jsonl`. Rules: the docstring of `training/doomai/pool/select.py`; data: `manifest.json` / `manifest.csv` (every candidate with its measurements, decision and reason).
 
 **1420 candidates -> 200 kept** (173 more passed every rule but their tier was full; 1047 rejected).
 
@@ -48,7 +48,7 @@ Each tier keeps at most 70 maps, so the pool is at most 280. At the planned shar
 | 1 | 70 | 50 | 10 | 10 | 68 | 2 | 805 | 3220 | 3099 | 0.0 | 19.7 |
 | 2 | 70 | 50 | 10 | 10 | 68 | 2 | 765 | 3080 | 2676 | 0.0 | 9.9 |
 | 3 | 33 | 23 | 5 | 5 | 33 | 0 | 1277 | 5110 | 5112 | 1.0 | 15.1 |
-| 4 | 27 | 19 | 4 | 4 | 25 | 2 | 1337 | 5355 | 5268 | 1.0 | 25.4 |
+| 4 | 27 | 18 | 4 | 5 | 25 | 2 | 1337 | 5355 | 5268 | 1.0 | 25.4 |
 
 ## Geometry of the kept maps
 

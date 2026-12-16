@@ -62,6 +62,12 @@ def _maps(path: Path) -> dict[str, dict]:
     return out
 
 
+def held_out(map_name: str) -> bool:
+    """Every fifth map of a pack (MAP05, MAP10, ... or E1M5, E2M5, ...) is kept for testing, never practised on."""
+    number = int(map_name[3:]) if map_name.upper().startswith("MAP") else int(map_name[1]) * 10 + int(map_name[3])
+    return number % 5 == 0
+
+
 @lru_cache(maxsize=1)
 def catalog() -> list[dict]:
     """Every usable map on disk: pack, wad path, map name, sectors and its split (train or test)."""
@@ -73,8 +79,7 @@ def catalog() -> list[dict]:
         for m, info in sorted(_maps(path).items()):
             if not info["exit"] or info["sectors"] > MAX_SECTORS or (pack, m) in BROKEN:
                 continue
-            number = int(m[3:]) if m.startswith("MAP") else int(m[1]) * 10 + int(m[3])
-            rows.append({"pack": pack, "wad": str(path), "map": m, "sectors": info["sectors"], "split": "test" if number % 5 == 0 else "train"})
+            rows.append({"pack": pack, "wad": str(path), "map": m, "sectors": info["sectors"], "split": "test" if held_out(m) else "train"})
     return rows
 
 

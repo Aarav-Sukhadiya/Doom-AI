@@ -72,6 +72,22 @@ def test_committed_manifest_is_consistent():
     assert len({e["fingerprint"] for e in kept}) == len(kept)  # no exact duplicates
 
 
+def test_community_maps_keep_the_realmaps_split():
+    """The spec test plays every map realmaps holds out (tier 10) as unseen, and --packs practises on the rest:
+    a community map in the pool must be held out exactly when realmaps holds it out, and otherwise train."""
+    from doomai.realmaps import held_out
+
+    community = [e for e in M.load_manifest() if e["decision"] == "keep" and e["source"] != "obsidian"]
+    assert community
+    for e in community:
+        assert e["split"] == ("heldout" if held_out(e["map"]) else "train"), e["id"]
+    rows = [measured(id=f"pk_MAP{n:02d}", source="pk", map=f"MAP{n:02d}", tier=2) for n in range(1, 21)]
+    rows += [measured(id=f"ob{n}", tier=2) for n in range(20)]
+    S.split(rows)
+    assert [r["split"] for r in rows[:20]] == ["heldout" if n % 5 == 0 else "train" for n in range(1, 21)]
+    assert {r["split"] for r in rows[20:]} == {"train", "val", "heldout"}  # Obsidian maps keep the hash split
+
+
 # ---- selection rules --------------------------------------------------------------------------------------
 def measured(**kw):
     r = {"id": "x", "source": "obsidian", "error": None, "sectors": 300, "exits_normal": 1, "exits_secret": 0, "route_found": True,
