@@ -138,6 +138,9 @@ def tier_summary(hist: list) -> dict:
         sub = [s for s in hist if s.get(key) == flag]
         if sub:
             out[f"{kind}_exit_rate"] = float(np.mean([s["exit"] for s in sub]))
+    floor = [s for s in hist if s.get("level_weapons", 0) > 0]
+    if floor:  # generated levels with a shotgun or chaingun on the floor: share where it took a better gun than in hand
+        out["upgrade_rate"] = float(np.mean([s.get("better_pickups", 0) > 0 for s in floor]))
     dead = [s for s in hist if s["dead"]]
     if dead:
         out["dead_dry"] = float(np.mean([s.get("end_ammo", 1) <= 0 for s in dead]))

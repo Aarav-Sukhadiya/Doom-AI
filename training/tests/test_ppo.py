@@ -184,3 +184,15 @@ def test_layout_raise_unchanged_by_the_combat_filter():
     assert explore_first_step(games[:29], 0, difficulty, combat, 0.8, 0.8, 0.1, 50) is None
     assert explore_first_step(games, 0, difficulty, combat, 0.8, 0.8, 0.1, 50) == "layout -> 0.4 (exit 1.00, no enemies)"
     assert difficulty[0] == 0.4 and combat[0] == 0.0
+
+
+def test_upgrade_rate_counts_only_games_with_a_weapon_on_the_floor():
+    from doomai.ppo import tier_summary
+
+    base = {"exit": 1.0, "dead": 0.0, "steps": 10.0, "keys": 0.0}
+    hist = [dict(base, level_weapons=1.0, better_pickups=1.0), dict(base, level_weapons=2.0, better_pickups=0.0),
+            dict(base, level_weapons=0.0, better_pickups=1.0)]  # a weapon an enemy dropped: an upgrade, but no floor weapon
+    s = tier_summary(hist)
+    assert s["upgrade_rate"] == 0.5
+    assert s["better_pickups"] == pytest.approx(2 / 3)
+    assert "upgrade_rate" not in tier_summary([dict(base, level_weapons=0.0, better_pickups=0.0)])

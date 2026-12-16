@@ -133,7 +133,7 @@ def worker_main(remote, worker_id: int, envs_per_worker: int, difficulty, weight
         env = ShapedDoomEnv(str(path), "MAP01", episode_ticks=level.episode_ticks, reward=reward_cfg, subgoal_grid=level.grid)
         g = level.grid
         env.meta = {"difficulty": round(d, 2), "combat": 1.0 if c is None else c, "level_enemies": float(sum(g.count(c) for c in "zsidckl")), "level_hard": float(sum(g.count(c) for c in "ckl")),
-                    "level_health": float(sum(g.count(c) for c in "hm")), "level_ammo": float(sum(g.count(c) for c in "ae")), "level_doors": float(g.count("D")),
+                    "level_health": float(sum(g.count(c) for c in "hm")), "level_ammo": float(sum(g.count(c) for c in "ae")), "level_doors": float(g.count("D")), "level_weapons": float(g.count("g") + g.count("n")),
                     "level_steps": float(level.shortest_steps), "switch_exit": float(level.exit_kind == "switch"), "mechanics": float(bool(level.mechanics))}
         return env, COMPLEX_TIER if rich else tier
 

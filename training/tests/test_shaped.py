@@ -179,6 +179,15 @@ def test_pickups_paid_once_and_weapon_detected(tmp_path):
     assert events[-1]["episode_stats"]["pickups"] >= 4
 
 
+def test_weapon_pickups_counted_and_upgrades_judged_against_the_gun_in_hand(tmp_path):
+    # Shotgun then chaingun: each beats the gun in hand when picked up (pistol, then shotgun).
+    stats = run_walker(tmp_path, "###################\n#P...g.......n...E#\n###################")[1][-1]["episode_stats"]
+    assert (stats["weapon_pickups"], stats["better_pickups"]) == (2.0, 2.0)
+    # Chaingun then shotgun: the shotgun is a pickup but not an upgrade over the chaingun in hand.
+    stats = run_walker(tmp_path, "###################\n#P...n.......g...E#\n###################")[1][-1]["episode_stats"]
+    assert (stats["weapon_pickups"], stats["better_pickups"]) == (2.0, 1.0)
+
+
 def test_weapons_added_without_changing_layout():
     from doomai.maps.generate import generate
 

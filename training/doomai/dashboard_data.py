@@ -23,7 +23,8 @@ STALE = ("validation.csv", "shipped.csv", "best_attempts.csv", "spec_latest_maps
 
 HEAD_MAX = {"move": math.log(3), "strafe": math.log(3), "turn": math.log(3), "attack": math.log(2), "use": math.log(2), "weapon": math.log(2)}
 # Practice tiers in diag.jsonl: 1-4 generated, 6 complex tier 4, 5 Freedoom, 7 community packs.
-TIER_KEYS = ("games", "exit", "dead", "timeout", "dead_at", "cap", "sectors", "kills", "since_progress", "end_stall", "timeout_since_progress")
+TIER_KEYS = ("games", "exit", "dead", "timeout", "dead_at", "cap", "sectors", "kills", "since_progress", "end_stall", "timeout_since_progress",
+             "upgrade_rate", "better_pickups", "level_weapons")
 REAL_TIERS = ("5", "7", "8")  # 8: real maps started near the exit (practice aid, not comparable to 5 and 7)
 
 

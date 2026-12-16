@@ -114,6 +114,12 @@ td.num, th.num { text-align: right; }
       <div class="legend" id="lg-gen-dead"></div><div class="chart" id="c-gen-dead"></div></div>
   </div>
   <div class="grid2">
+    <div class="card"><h2>Generated levels: weapon upgrades</h2><div class="sub">Of games with a shotgun or chaingun on the floor, share where it picked up a better gun than the one in hand</div>
+      <div class="legend" id="lg-gen-upg"></div><div class="chart" id="c-gen-upg"></div></div>
+    <div class="card"><h2>Generated levels: upgrades per game</h2><div class="sub">All games, including guns dropped by killed enemies</div>
+      <div class="legend" id="lg-gen-upgn"></div><div class="chart" id="c-gen-upgn"></div></div>
+  </div>
+  <div class="grid2">
     <div class="card"><h2>Real maps: exit rate</h2><div class="sub" id="real-exit-sub">Freedoom and community packs</div>
       <div class="legend" id="lg-real-exit"></div><div class="chart" id="c-real-exit"></div></div>
     <div class="card"><h2>Real maps: death rate</h2><div class="sub" id="real-dead-sub">Freedoom and community packs</div>
@@ -337,6 +343,10 @@ function render(p) {
     legend("lg-gen-exit", GEN); legend("lg-gen-dead", GEN); legend("lg-real-exit", REAL); legend("lg-real-dead", REAL); legend("lg-real-to", REAL);
     lineChart(document.getElementById("c-gen-exit"), xs, genSeries("exit"), rateOpt("Generated levels exit rate"));
     lineChart(document.getElementById("c-gen-dead"), xs, genSeries("dead"), rateOpt("Generated levels death rate"));
+    legend("lg-gen-upg", GEN); legend("lg-gen-upgn", GEN);
+    lineChart(document.getElementById("c-gen-upg"), xs, genSeries("upgrade_rate"), rateOpt("Weapon upgrade rate"));
+    const upg = genSeries("better_pickups"), upgMax = Math.max(1, ...upg.flatMap(s => s.ys).filter(v => v != null));
+    lineChart(document.getElementById("c-gen-upgn"), xs, upg, {y0: 0, y1: Math.ceil(upgMax), label: "Upgrades per game", yfmt: v => v == null ? "n/a" : v.toFixed(2), xname: byU, endLabels: true});
     const re = realSeries("exit"), reMax = Math.max(0.1, ...re.flatMap(s => s.ys).filter(v => v != null));
     lineChart(document.getElementById("c-real-exit"), xs, re, rateOpt("Real maps exit rate", {y1: Math.min(1, Math.ceil(reMax * 10) / 10)}));
     lineChart(document.getElementById("c-real-dead"), xs, realSeries("dead"), rateOpt("Real maps death rate"));

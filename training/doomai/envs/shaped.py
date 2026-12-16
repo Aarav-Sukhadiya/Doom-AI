@@ -258,6 +258,8 @@ class ShapedDoomEnv(DoomEnv):
             "health": float(obs["vitals"][HEALTH]),
             "armor": float(obs["vitals"][ARMOR]),
             "weapons": self._weapons_owned(),
+            "slots": self._weapon_slots(),
+            "in_hand": float(obs["vitals"][SELECTED_WEAPON]),
         }
         self.pickups = 0
         self.futile_uses = 0
@@ -266,7 +268,7 @@ class ShapedDoomEnv(DoomEnv):
         # Diagnostics only (logged, never rewarded): why games end the way they do.
         self._diag = {"dry_steps": 0, "low_hp_steps": 0, "fist_fights": 0, "enemy_steps": 0, "min_health": float(obs["vitals"][HEALTH]),
                       "health_gained": 0.0, "ammo_gained": 0.0, "ammo_spent": 0.0, "dealt": 0.0, "taken": 0.0, "use_presses": 0,
-                      "weapon_switches": 0, "max_stall": 0, "first_key_step": -1.0, "last_progress_step": 0}
+                      "weapon_switches": 0, "weapon_pickups": 0, "better_pickups": 0, "max_stall": 0, "first_key_step": -1.0, "last_progress_step": 0}
         self._stall = 0
         self._threat = self._incoming(obs)
         self._visit(st)
@@ -296,6 +298,9 @@ class ShapedDoomEnv(DoomEnv):
 
     def _weapons_owned(self) -> int:
         return sum(self._game.get_game_variable(getattr(vd.GameVariable, f"WEAPON{i}")) > 0 for i in range(2, 8))
+
+    def _weapon_slots(self) -> set[int]:
+        return {i for i in range(2, 8) if self._game.get_game_variable(getattr(vd.GameVariable, f"WEAPON{i}")) > 0}
 
     @staticmethod
     def _incoming(obs) -> bool:
@@ -433,12 +438,17 @@ class ShapedDoomEnv(DoomEnv):
         d["fist_fights"] += int(bool(act[6]) and obs["vitals"][SELECTED_WEAPON] <= 1 and seen)
         d["use_presses"] += int(bool(act[7]))
         d["weapon_switches"] += int(bool(act[8]))
+        # Weapon pickups, and upgrades: a new weapon in a higher slot than the one in hand just before.
+        slots = self._weapon_slots()
+        new_slots = slots - self._prev["slots"]
+        d["weapon_pickups"] += len(new_slots)
+        d["better_pickups"] += int(bool(new_slots) and max(new_slots) > self._prev["in_hand"])
         if d["first_key_step"] < 0 and terms["key"] > 0:
             d["first_key_step"] = float(self.episode_steps)
         if terms["key"] > 0 or terms["door"] > 0 or terms["locked_door"] > 0 or terms.get("new_sector", 0) > 0:
             d["last_progress_step"] = self.episode_steps
         self._prev.update(kills=st["kills"], damage_taken=st["damage_taken"], damage_dealt=dealt_now, keys=keys.copy(), ammo=ammo.copy(),
-                          health=health, armor=armor, weapons=weapons)
+                          health=health, armor=armor, weapons=weapons, slots=slots, in_hand=float(obs["vitals"][SELECTED_WEAPON]))
         for k, v in terms.items():
             self.episode_terms[k] = self.episode_terms.get(k, 0.0) + v
         info = dict(info, reward_terms=terms)
