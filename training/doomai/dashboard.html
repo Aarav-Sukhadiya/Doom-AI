@@ -294,7 +294,7 @@ function lineChart(el, xs, series, opt) {
   svg.addEventListener("pointerleave", () => { tip.style.display = "none"; xh.setAttribute("visibility", "hidden"); });
 }
 
-// Rate for real-map tier t (5 Freedoom, 7 community) in one diag row, for the chosen skill slice. Returns {v, n}.
+// Rate for real-map tier t (8 Freedoom, 9 community, 10 near-exit starts) in one diag row, for the chosen skill slice. Returns {v, n}.
 function realStat(r, t, m, skill) {
   if (skill === "all") return {v: r[`t${t}_${m}`], n: r[`t${t}_games`]};
   let n = 0, e = 0, d = 0;
@@ -310,7 +310,7 @@ function realStat(r, t, m, skill) {
 function realLatest(tiers, skill) {
   // Freedoom and community pooled, games-weighted, from the newest diag row.
   let n = 0, e = 0, d = 0;
-  for (const t of ["5", "7"]) {  // not 8: near-exit starts would inflate the headline
+  for (const t of ["8", "9"]) {  // not 10: near-exit starts would inflate the headline
     const s = tiers[t];
     if (!s) continue;
     const parts = skill === "all" ? [{games: s.games, exit: s.exit, dead: s.dead}]
@@ -389,9 +389,11 @@ function renderMain(p) {
   const lastT = (p.training || [])[(p.training || []).length - 1] || {};
 
   document.getElementById("title").textContent = `Doom-AI training: ${RUN}`;
-  const mix = p.real_skill_p ? `real-map skills 1/2/3 at ${p.real_skill_p.map(x => Math.round(x * 100)).join("/")}%` : "";
+  const genPlayed = GEN.filter(t => tiers[t.t]).map(t => t.t), realPlayed = REAL.filter(t => tiers[t.t]).map(t => t.name);
+  const mix = realPlayed.length && p.real_skill_p ? `real-map skills 1/2/3 at ${p.real_skill_p.map(x => Math.round(x * 100)).join("/")}%` : "";
   document.getElementById("subtitle").textContent = lastT.update
-    ? `update ${lastT.update}, ${Math.round(lastT.minutes)} min since start or resume, ${lastT.decisions_per_s} decisions/s; generated tiers 1-4 and real maps, ${mix}`
+    ? `update ${lastT.update}, ${Math.round(lastT.minutes)} min since start or resume, ${lastT.decisions_per_s} decisions/s; ` +
+      [genPlayed.length ? `generated tiers ${genPlayed.join(", ")}` : "", realPlayed.length ? `real maps (${realPlayed.join(", ")})` : "no real maps", mix].filter(Boolean).join("; ")
     : "no training lines yet";
   document.getElementById("updated").textContent = "page refreshed " + new Date().toLocaleTimeString();
 
@@ -507,7 +509,7 @@ function renderMain(p) {
   } else for (const id of ["c-stall", "c-move", "c-rand"]) empty(id, "Waiting for the first diagnostics row.");
 
   // 4. Reward terms on real maps
-  const tf = (tiers["5"] || {}).terms, tc = (tiers["7"] || {}).terms;
+  const tf = (tiers["8"] || {}).terms, tc = (tiers["9"] || {}).terms;
   if (tf || tc) {
     const kinds = REAL.filter(t => (tiers[t.t] || {}).terms);
     legend("lg-terms", kinds, true);
