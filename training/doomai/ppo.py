@@ -167,6 +167,32 @@ def tier_scalars(summary: dict) -> dict:
     return {k: v for k, v in summary.items() if k != "terms" and not isinstance(v, dict)}
 
 
+def explore_first_step(hist, i: int, difficulty, combat, explore_raise_at: float, combat_raise_at: float,
+                       combat_step: float, combat_games: int) -> str | None:
+    """Explore-first curriculum for tier i + 1: grow the layout with no enemies (30 games past explore_raise_at),
+    then raise the combat level by combat_step (combat_games past combat_raise_at), or lower it by 0.05 below 15%
+    exits. Changes difficulty/combat in place and returns what changed, or None. The combat rule counts only games
+    played at the current combat level: games already running when it rose finish later at the old, easier level."""
+    if difficulty[i] < 1.0:
+        if len(hist) >= 30:
+            rate = float(np.mean([s["exit"] for s in hist]))
+            if rate > explore_raise_at:
+                difficulty[i] = min(1.0, round(difficulty[i] + 0.1, 2))
+                return f"layout -> {difficulty[i]:g} (exit {rate:.2f}, no enemies)"
+        return None
+    current = [s for s in hist if abs(s.get("combat", 1.0) - combat[i]) < 1e-6]
+    if len(current) < combat_games:
+        return None
+    rate = float(np.mean([s["exit"] for s in current]))
+    if rate > combat_raise_at and combat[i] < 1.0:
+        combat[i] = min(1.0, round(combat[i] + combat_step, 2))
+    elif rate < 0.15 and combat[i] > 0.0:
+        combat[i] = max(0.0, round(combat[i] - 0.05, 2))
+    else:
+        return None
+    return f"combat -> {combat[i]:g} (exit {rate:.2f})"
+
+
 def carry_over(net, opt, checkpoint: dict, new_names: set) -> None:
     """--init from a full checkpoint: give every parameter that existed before its Adam moments back.
     A fresh Adam moves every weight by about the learning rate on its first steps, whatever the gradient,
@@ -443,6 +469,8 @@ def main(argv=None) -> None:
     p.add_argument("--explore-raise-at", type=float, default=0.8, help="explore-first: raise a tier's layout difficulty (no enemies) when its exit rate passes this")
     p.add_argument("--combat-raise-at", type=float, default=0.75, help="explore-first: raise a tier's combat level when its exit rate passes this")
     p.add_argument("--combat-step", type=float, default=0.1, help="explore-first: combat level added per raise")
+    p.add_argument("--combat-games", type=int, default=50, help="explore-first: games at a tier's current combat level needed before it changes")
+    p.add_argument("--start-combat", type=float, nargs=TIER_COUNT, default=None, help="explore-first: per-tier combat levels to start from (also overrides a resumed checkpoint's)")
     p.add_argument("--exit-hint", type=float, default=0.0, help="real maps: reward per 64 units closer to an exit along the map (training only)")
     p.add_argument("--near-exit", type=float, default=0.0, help="share of real-map practice games started near the exit (needs --exit-hint; logged as tier8)")
     p.add_argument("--packs", action="store_true", help="also practise on the community map packs in doomai.realmaps (counts toward --freedoom-share, logged as tier7)")
@@ -534,6 +562,10 @@ def main(argv=None) -> None:
             for i, d in enumerate(state.get("difficulty", [])):
                 difficulty[i] = d
             print("  kept the checkpoint's Adam moments, return scale and difficulty", flush=True)
+    if combat is not None and args.start_combat is not None:
+        for i, c in enumerate(args.start_combat):
+            combat[i] = c
+        print(f"combat levels set to {list(combat[:])}", flush=True)
 
     map_dir = str(run_dir / "levels")
     Path(map_dir).mkdir(parents=True, exist_ok=True)
@@ -775,22 +807,13 @@ def main(argv=None) -> None:
                     diag["action_share"][n] = [round(x / tot, 4) for x in c]
         for tier in args.tiers:
             hist = tier_hist[tier]
-            if combat is not None and len(hist) >= 30:
+            if combat is not None:
                 # Explore-first: grow the layout with no enemies at the strict bar, then add combat.
-                rate = float(np.mean([s["exit"] for s in hist]))
-                i = tier - 1
-                if difficulty[i] < 1.0:
-                    if rate > args.explore_raise_at:
-                        difficulty[i] = min(1.0, round(difficulty[i] + 0.1, 2))
-                        hist.clear()
-                        print(f"update {update}: tier {tier} layout -> {difficulty[i]:.1f} (exit {rate:.2f}, no enemies)", flush=True)
-                elif rate > args.combat_raise_at and combat[i] < 1.0:
-                    combat[i] = min(1.0, round(combat[i] + args.combat_step, 2))
+                change = explore_first_step(hist, tier - 1, difficulty, combat, args.explore_raise_at,
+                                            args.combat_raise_at, args.combat_step, args.combat_games)
+                if change:
                     hist.clear()
-                    print(f"update {update}: tier {tier} combat -> {combat[i]:.1f} (exit {rate:.2f})", flush=True)
-                elif rate < 0.15 and combat[i] > 0.0:
-                    combat[i] = max(0.0, round(combat[i] - 0.05, 2))
-                    hist.clear()
+                    print(f"update {update}: tier {tier} {change}", flush=True)
                 continue
             if len(hist) >= 30:
                 rate = float(np.mean([s["exit"] for s in hist]))

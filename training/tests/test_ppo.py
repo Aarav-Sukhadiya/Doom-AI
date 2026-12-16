@@ -157,3 +157,30 @@ def test_pack_tier_summary_logs_to_tensorboard(tmp_path):
     for key, v in scalars.items():
         w.add_scalar(f"packs/{key}", v, 5)
     w.close()
+
+
+def test_combat_raise_counts_only_games_at_the_current_level():
+    """Games still running when a tier's combat level rises finish later at the old, easier level; they must not
+    decide the next raise (scratch1 went 0.5 -> 0.6 -> 0.7 in two updates and tier 4 fell from 80% to 33% exits)."""
+    from doomai.ppo import explore_first_step
+
+    difficulty, combat = [1.0] * 4, [1.0, 1.0, 1.0, 0.6]
+    old = [{"exit": 1.0, "combat": 0.5}] * 60
+    assert explore_first_step(old + [{"exit": 1.0, "combat": 0.6}] * 10, 3, difficulty, combat, 0.8, 0.8, 0.1, 50) is None
+    assert combat[3] == 0.6
+    now = [{"exit": 1.0, "combat": 0.6}] * 45 + [{"exit": 0.0, "combat": 0.6}] * 5
+    assert explore_first_step(old + now, 3, difficulty, combat, 0.8, 0.8, 0.1, 50) == "combat -> 0.7 (exit 0.90)"
+    assert combat[3] == 0.7
+    failing = [{"exit": 0.0, "combat": 0.7}] * 50
+    assert explore_first_step(failing, 3, difficulty, combat, 0.8, 0.8, 0.1, 50) == "combat -> 0.65 (exit 0.00)"
+    assert combat[3] == 0.65
+
+
+def test_layout_raise_unchanged_by_the_combat_filter():
+    from doomai.ppo import explore_first_step
+
+    difficulty, combat = [0.3, 1.0, 1.0, 1.0], [0.0] * 4
+    games = [{"exit": 1.0, "combat": 0.0}] * 30
+    assert explore_first_step(games[:29], 0, difficulty, combat, 0.8, 0.8, 0.1, 50) is None
+    assert explore_first_step(games, 0, difficulty, combat, 0.8, 0.8, 0.1, 50) == "layout -> 0.4 (exit 1.00, no enemies)"
+    assert difficulty[0] == 0.4 and combat[0] == 0.0
