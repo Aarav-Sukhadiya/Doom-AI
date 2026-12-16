@@ -388,3 +388,30 @@ def test_memory_views_hold_far_from_the_start():
         assert tracker.map_view().shape == (4, 32, 32)
         assert tracker.coarse_view().shape == (COARSE_CHANNELS, COARSE_VIEW, COARSE_VIEW)
         assert np.isfinite(tracker.crumbs()).all() and np.isfinite(tracker.memo()).all() and np.isfinite(tracker.features()).all()
+
+
+def test_near_exit_start_with_no_routed_spot_plays_from_the_normal_start(monkeypatch):
+    """The keys are collected by warping onto them before the start spot is chosen. If no spot then has a
+    route, the game must not go on from the last key spot with the keys held and a first observation, potential
+    and tier that all describe the normal start: it has to restart from the normal start."""
+    from doomai.envs.exithint import ExitHint
+    from doomai.envs.shaped import KEY_SLICE, ShapedDoomEnv
+
+    env = ShapedDoomEnv(FREEDOOM2, "MAP05", episode_ticks=4200, reward={"exit_hint": 0.25})
+    assert env._hint.keys
+    env.reset(seed=0)
+    st = env.privileged_state()
+    spawn = (st["x"], st["y"])
+    monkeypatch.setattr(ExitHint, "potential", lambda self, *a, **k: None)  # no spot has a route
+    env.near_exit_p = 1.0
+    warped = 0
+    for seed in range(6):
+        obs, _ = env.reset(seed=seed)
+        st = env.privileged_state()
+        assert env.start_dist == -1.0
+        assert (st["x"], st["y"]) == pytest.approx(spawn)
+        assert not obs["vitals"][KEY_SLICE].any()
+        assert np.array_equal(obs["vitals"], env._observe(env._game.get_state())["vitals"])
+        warped += env._warped
+    assert warped  # some resets did collect keys before giving up
+    env.close()

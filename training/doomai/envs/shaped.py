@@ -150,6 +150,7 @@ class ShapedDoomEnv(DoomEnv):
         self.map_ticks = self.episode_ticks
         self.near_exit_p = 0.0  # practice: chance a reset starts near the exit (needs the exit hint)
         self.start_dist = -1.0
+        self._warped = False
 
     def _set_ticks(self, ticks: int) -> None:
         self.episode_ticks = int(ticks)
@@ -174,7 +175,9 @@ class ShapedDoomEnv(DoomEnv):
     def _near_exit_start(self) -> float:
         """Practice only (real maps): move the player to a pickup or start spot about NEAR_EXIT units of
         walking from the exit, first collecting a random subset of the map's keys by stepping onto them,
-        so the start can lie past a locked door. Returns the walking distance left, or -1 if not moved."""
+        so the start can lie past a locked door. Returns the walking distance left, or -1 if no start was chosen;
+        `_warped` says whether the player was moved anyway (keys collected before no routed spot was found)."""
+        self._warped = False
         hint = self._hint
         if hint is None or not hint.keys and not hint.things:
             return -1.0
@@ -190,6 +193,7 @@ class ShapedDoomEnv(DoomEnv):
         for c, kx, ky in hint.keys:
             if c & want and c not in taken:
                 taken.add(c)
+                self._warped = True
                 g.send_game_command(f"warp {kx:.0f} {ky:.0f}")
                 g.make_action(self._to_buttons(fwd), 2)  # touching happens when moving
                 g.make_action(self._to_buttons(back), 2)
@@ -224,9 +228,11 @@ class ShapedDoomEnv(DoomEnv):
                 from doomai.envs.exithint import TICKS_NEAR_MIN
 
                 self._set_ticks(min(self.map_ticks, self._hint.ticks(self.start_dist, low=TICKS_NEAR_MIN)))
-            if self._game.is_episode_finished():
+            if self._game.is_episode_finished() or (self.start_dist < 0 and self._warped):
                 # The warps ended the game (died on a key spot, or touching a key crossed an exit line): play this
                 # game from the normal start instead, or the next step() would raise and restart the whole worker.
+                # Likewise when keys were collected but no spot had a route: the player stands on a key spot
+                # holding keys, which the first observation, the potentials and the tier would not describe.
                 self.start_dist = -1.0
                 if self.auto_ticks:
                     self._set_ticks(self.map_ticks)
