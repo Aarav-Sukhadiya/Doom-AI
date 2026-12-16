@@ -1,6 +1,7 @@
 """The learner's maths: GAE, bootstrapping at the tick cap, return scaling, --init's Adam carry-over, and that
 every input branch --init may add starts as a no-op."""
 
+import copy
 import numpy as np
 import pytest
 import torch
@@ -233,3 +234,29 @@ def test_scores_weigh_the_official_categories_on_tiers_1_2_3_and_5():
 
     assert spec_test.TIER_WEIGHT == {1: 1, 2: 2, 3: 3, 5: 4}
     assert {t: w for t, w in evaluate.TIER_WEIGHT.items() if 1 <= t <= 7} == {1: 1.0, 2: 2.0, 3: 3.0, 4: 0.0, 5: 4.0, 6: 0.0, 7: 0.0}
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="channels-last and fused Adam are only used on the GPU")
+def test_resume_old_adam_state_into_channels_last_fused():
+    """A checkpoint from the plain layout and unfused Adam resumes into the GPU setup, and the step matches."""
+    from doomai.ppo import load_optimizer, plain_state
+
+    torch.manual_seed(0)
+    old = torch.nn.Sequential(torch.nn.Conv2d(4, 8, 3), torch.nn.Flatten(), torch.nn.Linear(8 * 6 * 6, 2)).cuda()
+    opt_old = torch.optim.Adam(old.parameters(), lr=1e-3, eps=1e-5)
+    x = torch.randn(5, 4, 8, 8, device="cuda")
+    old(x).square().mean().backward()
+    opt_old.step()
+    ck = {"model": copy.deepcopy(old.state_dict()), "optimizer": copy.deepcopy(opt_old.state_dict())}
+
+    new = copy.deepcopy(old).to(memory_format=torch.channels_last)
+    new.load_state_dict(ck["model"])
+    opt_new = torch.optim.Adam(new.parameters(), lr=1e-3, eps=1e-5, fused=True)
+    load_optimizer(opt_new, ck["optimizer"])
+    assert all(g["fused"] for g in opt_new.param_groups)
+    for m, opt in ((old, opt_old), (new, opt_new)):
+        opt.zero_grad()
+        m(x.contiguous(memory_format=torch.channels_last) if m is new else x).square().mean().backward()
+        opt.step()
+    for (k, a), b in zip(old.state_dict().items(), plain_state(new).values()):
+        assert b.is_contiguous() and torch.allclose(a, b, rtol=1e-4, atol=1e-6), k

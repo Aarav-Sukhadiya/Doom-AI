@@ -242,7 +242,7 @@ def carry_over(net, opt, checkpoint: dict, new_names: set) -> None:
     index = {n: i for i, n in enumerate(names)}
     sd = opt.state_dict()  # keeps the learning rate given now
     sd["state"] = {index[old_names[int(k)]]: v for k, v in saved["state"].items()}
-    opt.load_state_dict(sd)
+    load_optimizer(opt, sd)
 
 
 def group_norms(net, grads: bool = False) -> dict:
@@ -278,10 +278,11 @@ def branch_scale(net, xt: dict, prev) -> dict:
 
 
 class Workers:
-    def __init__(self, n: int, per: int, difficulty, weights, seed: int, map_dir: str, reward: dict | None = None, hard_share: float = 0.0, freedoom_share: float = 0.0, tracker_cfg: dict | None = None, practice: dict | None = None, combat=None):
+    def __init__(self, n: int, per: int, difficulty, weights, seed: int, map_dir: str, reward: dict | None = None, hard_share: float = 0.0, freedoom_share: float = 0.0, tracker_cfg: dict | None = None, practice: dict | None = None, combat=None, shm_obs: bool = True):
         self.n, self.per = n, per
         self.combat = combat
         self.practice = practice
+        self.shm_obs, self.buffers = shm_obs, [None] * n  # doomai.shmobs: one shared observation block per worker
         self.tracker_cfg = tracker_cfg or {}
         self.reward, self.hard_share, self.freedoom_share = reward, hard_share, freedoom_share
         self.difficulty, self.weights, self.seed, self.map_dir = difficulty, weights, seed, map_dir
@@ -301,7 +302,20 @@ class Workers:
     def reset(self) -> list:
         for r in self.remotes:
             r.send(("reset", None))
-        return [o for r in self.remotes for o in r.recv()]
+        per_worker = [r.recv() for r in self.remotes]
+        for i, obs in enumerate(per_worker):
+            self._share(i, obs[0])
+        return [o for obs in per_worker for o in obs]
+
+    def _share(self, i: int, sample: dict) -> None:
+        """From now on worker i writes its observations into a shared block (doomai.shmobs) shaped like sample."""
+        if not self.shm_obs:
+            return
+        from doomai.shmobs import ObsBuffer, spec_of
+
+        if self.buffers[i] is None:
+            self.buffers[i] = ObsBuffer(spec_of(sample), self.per)
+        self.remotes[i].send(("shm", (self.buffers[i].name, self.buffers[i].spec)))
 
     def step(self, actions: np.ndarray) -> tuple[list, int]:
         ids = list(range(self.n))
@@ -320,6 +334,9 @@ class Workers:
                 out = r.recv()
                 if isinstance(out, tuple) and out and out[0] == "error":
                     raise RuntimeError(out[1])
+                if isinstance(out, tuple) and out and out[0] == "shm":
+                    _, slot, rows = out
+                    out = [(self.buffers[i].read(slot, k) if row[0] is None else row[0],) + tuple(row[1:]) for k, row in enumerate(rows)]
             except (EOFError, RuntimeError, ConnectionError) as err:
                 print(f"worker {i} died ({str(err).splitlines()[-1] if str(err) else 'EOF'}); restarting", flush=True)
                 obs = self._restart(i)
@@ -340,6 +357,7 @@ class Workers:
             except (EOFError, ConnectionError, BrokenPipeError):
                 obs = None
             if isinstance(obs, list) and len(obs) == self.per:
+                self._share(i, obs[0])
                 return obs
             print(f"worker {i} restart attempt {attempt + 1} failed; retrying in 5 s", flush=True)
             time.sleep(5)
@@ -353,6 +371,9 @@ class Workers:
                 pass
         for p in self.procs:
             p.join(timeout=5)
+        for b in self.buffers:
+            if b is not None:
+                b.close()
 
 
 class RunningStd:
@@ -424,6 +445,28 @@ class Decide:
         sallowed.copy_(allowed)
         graph.replay()
         return out
+
+
+def load_optimizer(opt, state: dict) -> None:
+    """opt.load_state_dict, keeping the optimizer's own fused setting and matching the state to it: the fused
+    kernel needs each Adam moment laid out like its parameter (channels-last on the GPU) and the step counts on
+    the GPU, and checkpoints may hold either."""
+    fused = [g.get("fused") for g in opt.param_groups]
+    opt.load_state_dict(state)
+    for group, f in zip(opt.param_groups, fused):
+        group["fused"] = f  # a checkpoint's settings would switch the fused kernel off (or on) again
+        for p in group["params"]:
+            st = opt.state.get(p, {})
+            for k in ("exp_avg", "exp_avg_sq"):
+                if k in st and st[k].stride() != p.stride():
+                    st[k] = torch.empty_like(p).copy_(st[k])
+            if f and "step" in st:
+                st["step"] = st["step"].to(p.device, torch.float32)
+
+
+def plain_state(net) -> dict:
+    """The weights in the usual (contiguous) memory layout, whatever layout training uses on the GPU."""
+    return {k: v.contiguous() for k, v in net.state_dict().items()}
 
 
 def save_atomic(obj, path: Path) -> None:
@@ -516,6 +559,7 @@ def main(argv=None) -> None:
     p.add_argument("--eval-freedoom", action="store_true", help="background validation also plays held-out Freedoom 2 MAP29, MAP30 and MAP32")
     p.add_argument("--no-tensorboard", action="store_true", help="write no TensorBoard files (the dashboard uses diag.jsonl)")
     p.add_argument("--no-cuda-graphs", action="store_true", help="run rollout decisions in eager mode (same results, slower)")
+    p.add_argument("--pipe-obs", action="store_true", help="send observations through the worker pipes (pickled) instead of shared memory (same data, slower)")
     args = p.parse_args(argv)
     if args.rollout % args.chunk:
         p.error(f"--rollout ({args.rollout}) must be a multiple of --chunk ({args.chunk})")
@@ -543,6 +587,11 @@ def main(argv=None) -> None:
               "coarse_map": args.coarse_map, "memo": args.memo, "clock": args.clock, "ent_vel": args.ent_vel, "teleport": args.teleport,
               "weapon_mask": args.weapon_mask}
     net = DoomNet.from_config(config).to(device)
+    if device.type == "cuda":
+        # Channels-last convolutions: cuDNN's tensor-core kernels use this layout, so it stops converting the
+        # screen and map activations back and forth (about 10% of each update). Same weights and results;
+        # saved weights are written in the usual layout (plain_state).
+        net = net.to(memory_format=torch.channels_last)
     (run_dir / "config.json").write_text(json.dumps(config))
 
     def batch(observations: list) -> dict:
@@ -555,7 +604,8 @@ def main(argv=None) -> None:
         if not args.weapon_mask:
             arrays.pop("weapon_ok", None)
         return to_tensors(arrays, device)
-    opt = torch.optim.Adam(net.parameters(), lr=args.lr, eps=1e-5)
+    fused = device.type == "cuda"  # the same Adam step in one kernel instead of a few hundred small ones
+    opt = torch.optim.Adam(net.parameters(), lr=args.lr, eps=1e-5, fused=fused)
     update, total_steps = 0, 0
     difficulty = mp.Array("d", [args.start_difficulty] * TIER_COUNT, lock=False)
     weights = mp.Array("d", [0.0] * TIER_COUNT, lock=False)
@@ -568,7 +618,7 @@ def main(argv=None) -> None:
     if args.resume:
         ck = torch.load(args.resume, map_location=device, weights_only=False)
         net.load_state_dict(ck["model"])
-        opt.load_state_dict(ck["optimizer"])
+        load_optimizer(opt, ck["optimizer"])
         for group in opt.param_groups:
             group["lr"] = args.lr  # a resumed run uses the --lr given now, not the one saved
         update, total_steps = ck["update"], ck["steps"]
@@ -611,7 +661,7 @@ def main(argv=None) -> None:
                                 "packs": args.packs, "real_skill_p": args.real_skill_p, "near_exit": args.near_exit,
                                 "freedoom_maps": [m.strip().upper() for m in args.freedoom_maps.split(",") if m.strip()],
                                 **({"pool_share": args.pool_share, "pool_tiers": args.pool_tiers, "pool_exit_hint": args.pool_exit_hint,
-                                    "pool_manifest": args.pool_manifest} if args.pool_share > 0 else {})}, combat=combat)
+                                    "pool_manifest": args.pool_manifest} if args.pool_share > 0 else {})}, combat=combat, shm_obs=not args.pipe_obs)
     W, P = args.workers, args.envs_per_worker
     B, T, L = W * P, args.rollout, args.chunk
     n_chunks = T // L
@@ -814,7 +864,7 @@ def main(argv=None) -> None:
             skipped += 1
             print(f"update {update}: non-finite loss or gradient, update skipped ({skipped} so far)", flush=True)
             net.load_state_dict(before["model"])
-            opt.load_state_dict(before["optimizer"])
+            load_optimizer(opt, before["optimizer"])
             writer.add_scalar("health/skipped_updates", skipped, update)
             continue
 
@@ -916,7 +966,7 @@ def main(argv=None) -> None:
             )
         if update % args.save_every == 0:
             ck = {
-                "model": net.state_dict(),
+                "model": plain_state(net),
                 "optimizer": opt.state_dict(),
                 "update": update,
                 "steps": total_steps,
@@ -928,11 +978,11 @@ def main(argv=None) -> None:
             }
             save_atomic(ck, run_dir / "latest.pt")
             if update % (args.save_every * 10) == 0:
-                save_atomic(net.state_dict(), run_dir / f"model_u{update}.pt")
+                save_atomic(plain_state(net), run_dir / f"model_u{update}.pt")
         if args.eval_every and update % args.eval_every == 0 and evaluator is None:
             snap = run_dir / f"model_u{update}.pt"
             if not snap.exists():
-                save_atomic(net.state_dict(), snap)
+                save_atomic(plain_state(net), snap)
             out = run_dir / f"eval_u{update}.json"
             evaluator = (update, out, subprocess.Popen(
                 ["nice", "-n", "10", sys.executable, "-m", "doomai.evaluate", "--weights", str(snap), "--split", "val",
@@ -960,7 +1010,7 @@ def main(argv=None) -> None:
                 print(f"validation score at update {ev_update}: {summary['score']}", flush=True)
 
     ck = {
-        "model": net.state_dict(),
+        "model": plain_state(net),
         "optimizer": opt.state_dict(),
         "update": update,
         "steps": total_steps,
@@ -971,7 +1021,7 @@ def main(argv=None) -> None:
         "args": vars(args),
     }
     save_atomic(ck, run_dir / "latest.pt")
-    save_atomic(net.state_dict(), run_dir / "model.pt")
+    save_atomic(plain_state(net), run_dir / "model.pt")
     workers.close()
     writer.close()
     print(f"done: {update} updates, {total_steps} decisions in {(time.time()-start)/60:.1f} min", flush=True)

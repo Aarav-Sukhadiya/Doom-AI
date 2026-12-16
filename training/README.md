@@ -25,6 +25,8 @@ here; the network code it shares with training lives in `submission/` and traini
 | `doomai/watch.py` | Plays one level with the real agent and shows it at normal speed, or saves it as a video with a step-by-step review. |
 | `doomai/live.py` | Shows the current agent playing, level after level, in a window. |
 | `doomai/dashboard_data.py` | Collects test results into one file for the progress dashboard. |
+| `doomai/sysmon.py` | Watches a running trainer's processes: CPU cores, threads, context switches and private memory for the learner, game workers, engines and evaluators, plus free memory and the GPU, every 30 s into `runs/NAME/sysmon.jsonl`. |
+| `doomai/shmobs.py` | Shared-memory blocks the game workers write observations into, so they do not go pickled through the pipes. |
 | `doomai/envs/exithint.py` | For real maps with no level solution: the walking distance to the exit through the keys still needed, read from the map's lines and sectors. Gives the optional `exit_hint` practice reward. |
 | `doomai/pool/` | A curated pool of harder real maps for practice: Obsidian-generated maps (`obsidian.py`) and community maps, each measured (`measure.py`: route, keys and locks, monsters against ammo and health, geometry, and a scripted walk to the exit with the agent's buttons), then selected, given a tier 1-4 and split train/val/heldout (`select.py`). `manifest.json` lists every candidate with its measurements and decision; `SELECTION.md` explains the choice. The WADs are not committed. |
 | `tests/` | Our tests: level maker, generator, rewards, the rules checks, and that training and the submitted agent choose the same moves. |
@@ -62,7 +64,8 @@ rebuilt with `python -m doomai.pool.obsidian` (Obsidian built in `~/Tools/obsidi
 `DOOM_WADS`; then `python -m doomai.pool.measure` and `python -m doomai.pool.select` redo the selection.
 
 Snapshots, logs, test results and videos go to `runs/`, which is not committed. Progress can be followed in
-TensorBoard (`tensorboard --logdir runs`).
+TensorBoard (`tensorboard --logdir runs`). `PYTHONPATH=training uv run python -m doomai.sysmon --run myrun` shows
+where the machine's time and memory go while it trains (`--once` for a single sample).
 
 ## Rules we follow
 

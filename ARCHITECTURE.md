@@ -85,6 +85,10 @@ branch (`submission/weights/config.json`). Inference takes about 2 ms per decisi
   sequences of 32 for back-propagation through the GRU, 3 epochs, 4 minibatches, clip 0.2, value loss 0.5,
   entropy 0.005, gamma 0.998, lambda 0.95, gradient clip 1.0. Returns are scaled by a running standard deviation
   of discounted returns. Workers (`worker.py`) import no PyTorch so they stay small; `train.py` is the launcher.
+  Workers hand observations over through shared memory (`shmobs.py`, two slots per worker) and the pipe carries
+  only rewards, ends and stats; `--pipe-obs` sends them pickled instead, with identical data. On the GPU the
+  network trains in channels-last layout with fused Adam, which change the speed and not the maths (saved weights
+  are plain); rollout decisions replay CUDA graphs (`--no-cuda-graphs` for eager mode).
   The learning rate was 2e-4, then 1e-4 and 5e-5 for the last hours (a resumed run uses the `--lr` given).
 - **Levels** (`maps/`): `grid.py` compiles ASCII layouts into UDMF maps with doors, coloured locked doors, keys,
   enemies, items, weapons and both exit kinds. `generate.py` makes tiers 1 to 7 at a difficulty from 0 to 1 (1 combat, 2 rooms, 3 one keycard, 4 two

@@ -146,3 +146,71 @@ def test_tracker_heading_is_exact_after_normal_and_near_exit_starts(near):
         true = (env.privileged_state()["angle"] - start) % 360
         assert abs((tracker.odo.heading - true + 180) % 360 - 180) < 0.01, seed
     env.close()
+
+
+class ResolvingRemote(FakeRemote):
+    """Like FakeRemote, but copies shared-memory observations out at once, as the learner reads them in time."""
+
+    def __init__(self, commands, buffer):
+        super().__init__(commands)
+        self.buffer, self.via_shm, self.via_pipe = buffer, 0, 0
+
+    def send(self, msg):
+        if isinstance(msg, tuple) and msg and msg[0] == "shm":
+            _, slot, rows = msg
+            self.via_shm += sum(row[0] is None for row in rows)
+            self.via_pipe += sum(row[0] is not None for row in rows)
+            msg = [({k: np.array(v) for k, v in self.buffer.read(slot, i).items()} if row[0] is None else row[0],) + tuple(row[1:])
+                   for i, row in enumerate(rows)]
+        self.sent.append(msg)
+
+
+def test_shared_memory_observations_match_the_pipe_exactly(tmp_path, built):
+    """doomai.shmobs only changes how observations travel: the same seed gives byte-identical observations."""
+    from doomai.shmobs import ObsBuffer, spec_of
+
+    built["short"] = True  # episodes end within the test, so resets and tick-cap observations are covered
+    rng = np.random.default_rng(3)
+    actions = [("step", rng.integers(0, 2, (2, 9)).astype(np.int8)) for _ in range(40)]
+    piped = run_worker(tmp_path / "a", [("reset", None)] + actions + [("close", None)])
+
+    spec = spec_of(piped[0][0])
+    buffer = ObsBuffer(spec, 2)
+    try:
+        remote = ResolvingRemote([("reset", None), ("shm", (buffer.name, spec))] + actions + [("close", None)], buffer)
+        worker_main(remote, 0, 2, [0.0] * 7, [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], 7, str(tmp_path / "b"), {"subgoal": 0.05, "exit_hint": 0.25},
+                    0.0, 0.0, ALL_ON, {})
+        shared = remote.sent
+        assert remote.via_shm == 80 and remote.via_pipe == 0  # every step observation of both games came through shared memory
+    finally:
+        buffer.close()
+    assert len(shared) == len(piped) == 41
+    ends = 0
+    for a, b in zip(piped[1:], shared[1:]):
+        for (obs_a, r_a, d_a, _, fin_a), (obs_b, r_b, d_b, _, fin_b) in zip(a, b):
+            assert obs_a.keys() == obs_b.keys()
+            for k in obs_a:
+                va, vb = np.asarray(obs_a[k]), np.asarray(obs_b[k])
+                assert va.dtype == vb.dtype and va.shape == vb.shape and np.array_equal(va, vb), k
+            assert r_a == r_b and d_a == d_b and (fin_a is None) == (fin_b is None)
+            ends += d_a
+    assert ends > 0
+
+
+def test_obs_buffer_slots_and_fallback():
+    from doomai.shmobs import ObsBuffer, spec_of
+
+    obs = {"image": np.arange(24, dtype=np.uint8).reshape(2, 3, 4), "flag": np.float32(1.0)}
+    buf = ObsBuffer(spec_of(obs), 3)
+    try:
+        other = ObsBuffer(buf.spec, 3, buf.name)  # a worker attaching by name sees the same memory
+        other.write(1, 2, obs)
+        got = buf.read(1, 2)
+        assert np.array_equal(got["image"], obs["image"]) and got["flag"] == 1.0
+        other.write(0, 2, dict(obs, flag=np.float32(0.0)))
+        assert buf.read(1, 2)["flag"] == 1.0  # writing the other slot leaves this one alone
+        assert not buf.fits(dict(obs, flag=1.0))  # a Python float is float64: sent through the pipe instead
+        assert not buf.fits({"image": obs["image"]})
+        other.close()
+    finally:
+        buf.close()

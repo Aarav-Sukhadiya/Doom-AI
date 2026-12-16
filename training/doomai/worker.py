@@ -195,11 +195,19 @@ def worker_main(remote, worker_id: int, envs_per_worker: int, difficulty, weight
         return {"odo_err": p["err"], "odo_err_steps": float(p["err_steps"]), "teleports_true": float(p["true_tp"]),
                 "teleports_seen": float(p["detected"]), "teleports_caught": float(p["hits"])}
 
+    shm, slot = None, 0  # doomai.shmobs: observations go through shared memory once the learner sends ("shm", ...)
     try:
         while True:
             cmd, data = remote.recv()
             if cmd == "reset":
                 remote.send([reset(i) for i in range(envs_per_worker)])
+            elif cmd == "shm":
+                from doomai.shmobs import ObsBuffer
+
+                if shm is not None:
+                    shm.close()
+                name, spec = data
+                shm, slot = ObsBuffer(spec, envs_per_worker, name), 0
             elif cmd == "step":
                 out = []
                 for i, action in enumerate(data):
@@ -218,7 +226,15 @@ def worker_main(remote, worker_id: int, envs_per_worker: int, difficulty, weight
                         pre = observe(obs, trackers[i], action)
                         check_pose(i)
                     out.append((pre, reward, done, stats, fin))
-                remote.send(out)
+                if shm is None:
+                    remote.send(out)
+                else:
+                    slot ^= 1
+                    for i, row in enumerate(out):
+                        if shm.fits(row[0]):
+                            shm.write(slot, i, row[0])
+                            out[i] = (None,) + row[1:]  # the learner reads it from slot `slot`, row i
+                    remote.send(("shm", slot, out))
             elif cmd == "close":
                 break
     except (EOFError, KeyboardInterrupt):
@@ -227,6 +243,8 @@ def worker_main(remote, worker_id: int, envs_per_worker: int, difficulty, weight
         traceback.print_exc()
         remote.send(("error", traceback.format_exc()))
     finally:
+        if shm is not None:
+            shm.close()
         for env in envs:
             if env is not None:
                 env.close()
