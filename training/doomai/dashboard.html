@@ -39,6 +39,7 @@ header { display: flex; justify-content: space-between; align-items: baseline; f
 h1 { font-size: 20px; margin: 0; font-weight: 600; }
 h2 { font-size: 14px; margin: 0 0 2px; font-weight: 600; }
 .sub { color: var(--text-secondary); font-size: 12.5px; }
+.tabs { margin-bottom: 10px; }
 .filters { display: flex; flex-wrap: wrap; gap: 18px; align-items: center; margin-bottom: 16px; font-size: 12.5px; color: var(--text-secondary); }
 .seg { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; margin-left: 6px; background: var(--surface-1); }
 .seg button { font: inherit; color: var(--text-primary); background: none; border: 0; padding: 4px 10px; cursor: pointer; }
@@ -100,6 +101,25 @@ td.num, th.num { text-align: right; }
     <div><h1 id="title">Doom-AI training</h1><div class="sub" id="subtitle">loading</div></div>
     <div class="sub" id="updated"></div>
   </header>
+  <div class="filters tabs"><span>View<span class="seg" id="f-view"></span></span></div>
+  <div id="view-diff" hidden>
+    <div class="sub" id="diff-sub" style="margin-bottom:12px"></div>
+    <div class="tiles" id="diff-tiles"></div>
+    <div class="section">Generated levels: this run minus the reference, at the same update</div>
+    <div class="grid2">
+      <div class="card"><h2>Exit rate difference</h2><div class="sub">Above 0: this run exits more often</div>
+        <div class="legend" id="lg-diff-exit"></div><div class="chart" id="c-diff-exit"></div></div>
+      <div class="card"><h2>Death rate difference</h2><div class="sub">Above 0: this run dies more often</div>
+        <div class="legend" id="lg-diff-dead"></div><div class="chart" id="c-diff-dead"></div></div>
+    </div>
+    <div class="grid2">
+      <div class="card"><h2>Out-of-time rate difference</h2><div class="sub">Above 0: this run runs out of time more often</div>
+        <div class="legend" id="lg-diff-to"></div><div class="chart" id="c-diff-to"></div></div>
+      <div class="card"><h2>Layout size difference</h2><div class="sub">Curriculum level (0-1). Above 0: this run already plays bigger levels, which lowers its exit rate; read the rates against this</div>
+        <div class="legend" id="lg-diff-level"></div><div class="chart" id="c-diff-level"></div></div>
+    </div>
+  </div>
+  <div id="view-main">
   <div class="filters">
     <span>Real-map skill<span class="seg" id="f-skill"></span></span>
     <span>Updates<span class="seg" id="f-range"></span></span>
@@ -159,6 +179,7 @@ td.num, th.num { text-align: right; }
 
   <div class="section">5. Learner health</div>
   <div class="grid4" id="health"></div>
+  </div>
 </div>
 <script>
 const SKILLS = [{k: "all", name: "All skills"}, {k: "3", name: "Skill 3 (official)"}, {k: "12", name: "Skills 1-2"}];
@@ -176,12 +197,16 @@ const TERM_LABEL = {exit: "Exit", exit_hint: "Exit hint", kill: "Kills", damage_
   pickup_health: "Health pickups", pickup_armor: "Armor pickups", dodge: "Dodging", death: "Death", damage_taken: "Damage taken",
   ammo_used: "Ammo used", living: "Time", futile_use: "Useless USE", cornered: "Cornered", idle_fire: "Idle fire"};
 const DEC_S = 4 / 35;  // one decision is 4 tics
-const state = {skill: "all", range: "all"};
+const VIEWS = [{k: "main", name: "This run"}, {k: "diff", name: "Difference vs reference"}];
+const state = {skill: "all", range: "all", view: "main"};
 try {
   const saved = JSON.parse(localStorage.getItem("doom-dash") || "{}");
   if (SKILLS.some(o => o.k === saved.skill)) state.skill = saved.skill;
   if (RANGES.some(o => o.k === saved.range)) state.range = saved.range;
+  if (VIEWS.some(o => o.k === saved.view)) state.view = saved.view;
 } catch (e) {}
+const askedView = new URLSearchParams(location.search).get("view");  // ?view=diff opens the Difference tab
+if (VIEWS.some(o => o.k === askedView)) state.view = askedView;
 let P = null;
 
 const css = n => getComputedStyle(document.querySelector(".viz-root")).getPropertyValue(n).trim();
@@ -210,7 +235,7 @@ function legend(id, items, square = false) {
 
 function empty(id, text) { document.getElementById(id).innerHTML = `<div class="note">${esc(text)}</div>`; }
 
-// Line chart. series: {name, short, c, dash, ys, ns}. opt: {y0, y1, band, ref, dots, H, endLabels, yfmt, xname, label}.
+// Line chart. series: {name, short, c, dash, ys, ns}. opt: {y0, y1, band, ref, dots, H, endLabels, yfmt, xname, label, tip}.
 function lineChart(el, xs, series, opt) {
   const W = opt.W || 560, H = opt.H || 230, lw = opt.endLabels ? 78 : 12, m = {l: 44, r: lw, t: 10, b: 26};
   const iw = W - m.l - m.r, ih = H - m.t - m.b;
@@ -260,7 +285,7 @@ function lineChart(el, xs, series, opt) {
     const r = svg.getBoundingClientRect(), px = (e.clientX - r.left) / r.width * W;
     let best = 0; xs.forEach((x, i) => { if (Math.abs(X(x) - px) < Math.abs(X(xs[best]) - px)) best = i; });
     xh.setAttribute("x1", X(xs[best])); xh.setAttribute("x2", X(xs[best])); xh.setAttribute("visibility", "visible");
-    tip.innerHTML = `<div>${esc(opt.xname(best))}</div>` + series.map(se => `<div class="row"><span><i style="background:${css(se.c)}"></i>${esc(se.name)}</span><span><b>${opt.yfmt(se.ys[best])}</b>${se.ns ? nTxt(se.ns[best]) : ""}</span></div>`).join("");
+    tip.innerHTML = `<div>${esc(opt.xname(best))}</div>` + series.map(se => `<div class="row"><span><i style="background:${css(se.c)}"></i>${esc(se.name)}</span><span>${opt.tip ? opt.tip(se, best) : `<b>${opt.yfmt(se.ys[best])}</b>${se.ns ? nTxt(se.ns[best]) : ""}`}</span></div>`).join("");
     tip.style.display = "block";
     const left = (X(xs[best]) / W) * r.width;
     tip.style.left = (left > r.width * 0.55 ? left - tip.offsetWidth - 12 : left + 12) + "px";
@@ -296,6 +321,61 @@ function realLatest(tiers, skill) {
 }
 
 function render(p) {
+  document.getElementById("view-main").hidden = state.view !== "main";
+  document.getElementById("view-diff").hidden = state.view !== "diff";
+  if (state.view === "diff") renderDiff(p);
+  else renderMain(p);
+}
+
+// Difference tab: this run minus the reference run (dashboard_data --compare) at the same update, per generated tier.
+function renderDiff(p) {
+  const RUN = p.run, cmp = p.compare;
+  document.getElementById("title").textContent = `Doom-AI training: ${RUN}`;
+  document.getElementById("updated").textContent = "page refreshed " + new Date().toLocaleTimeString();
+  const ids = ["exit", "dead", "to", "level"];
+  if (!cmp || !cmp.run) {
+    document.getElementById("subtitle").textContent = "no reference run";
+    document.getElementById("diff-sub").textContent = "";
+    document.getElementById("diff-tiles").innerHTML = "";
+    for (const id of ids) { empty(`c-diff-${id}`, "Run the refresher with a reference run: runs/dashboard/refresh.sh THIS_RUN REFERENCE_RUN."); document.getElementById(`lg-diff-${id}`).innerHTML = ""; }
+    return;
+  }
+  const REF = cmp.run, diag = p.diag || [], refAt = {};
+  (cmp.rows || []).forEach(r => { refAt[r.update] = r; });
+  const rows = diag.filter(r => refAt[r.update] && refAt[r.update].ref_update != null);
+  document.getElementById("subtitle").textContent = `${RUN} minus ${REF}, matched by update`;
+  document.getElementById("diff-sub").textContent = rows.length
+    ? `Both runs' rolling last 100 games per tier, compared at updates ${rows[0].update}-${rows[rows.length - 1].update}` +
+      (cmp.last_update != null && diag.length && diag[diag.length - 1].update > cmp.last_update ? `; ${REF} stops at update ${cmp.last_update}, so later updates have nothing to compare` : "") + "."
+    : `No matching updates yet (${REF} has diagnostics up to update ${cmp.last_update ?? "none"}).`;
+  const sign = v => v == null || isNaN(v) ? "n/a" : (v > 0 ? "+" : v < 0 ? "-" : "") + Math.abs(Math.round(v * 100));
+  const pts = v => v == null || isNaN(v) ? "n/a" : sign(v) + " pts";
+  const lvl = v => v == null || isNaN(v) ? "n/a" : (v > 0 ? "+" : "") + v.toFixed(1);
+  const METRICS = [{id: "exit", k: "exit", name: "Exit rate", f: pts, raw: pct}, {id: "dead", k: "dead", name: "Death rate", f: pts, raw: pct},
+    {id: "to", k: "timeout", name: "Out-of-time rate", f: pts, raw: pct}, {id: "level", k: "level", name: "Layout size", f: lvl, raw: v => fmt(v, 1)}];
+  // Tiles: mean over the tiers both runs played, at the newest matched update.
+  const last = rows[rows.length - 1], lastRef = last ? refAt[last.update] : null;
+  document.getElementById("diff-tiles").innerHTML = last ? METRICS.map(m => {
+    const per = GEN.map(t => [last[`t${t.t}_${m.k}`], lastRef[`t${t.t}_${m.k}`]]).filter(([a, b]) => a != null && b != null);
+    const d = mean(per.map(([a, b]) => a - b));
+    return `<div class="tile"><div class="k">${m.name}, mean over tiers</div><div class="v">${m.f(d)}</div><div class="k">u${last.update}: ${RUN} ${m.raw(mean(per.map(x => x[0])))} vs ${REF} ${m.raw(mean(per.map(x => x[1])))}</div></div>`;
+  }).join("") : "";
+  if (!rows.length) { for (const id of ids) { empty(`c-diff-${id}`, "Nothing to compare yet."); document.getElementById(`lg-diff-${id}`).innerHTML = ""; } return; }
+  const xs = rows.map(r => r.update);
+  for (const m of METRICS) {
+    const series = GEN.map(t => {
+      const a = rows.map(r => r[`t${t.t}_${m.k}`]), b = rows.map(r => refAt[r.update][`t${t.t}_${m.k}`]);
+      return {...t, a, b, ys: a.map((v, i) => v == null || b[i] == null ? null : v - b[i])};
+    }).filter(se => se.ys.some(v => v != null));
+    const lim = m.k === "level" ? 1 : Math.min(1, Math.max(0.1, Math.ceil(Math.max(0, ...series.flatMap(se => se.ys).filter(v => v != null).map(Math.abs)) * 10) / 10));
+    legend(`lg-diff-${m.id}`, series);
+    lineChart(document.getElementById(`c-diff-${m.id}`), xs, series, {y0: -lim, y1: lim, ref: 0, endLabels: true, label: `${m.name}: ${RUN} minus ${REF}`, yfmt: m.f,
+      xname: i => `update ${xs[i]} (${REF} row u${refAt[xs[i]].ref_update})`,
+      tip: (se, i) => `<b>${m.f(se.ys[i])}</b> <span class="n">${m.raw(se.a[i])} vs ${m.raw(se.b[i])}</span>`});
+  }
+}
+
+function renderMain(p) {
   const RUN = new URLSearchParams(location.search).get("run") || p.run;
   const skillName = SKILLS.find(s => s.k === state.skill).name.toLowerCase();
   let diag = p.diag || [], train = p.training || [];
@@ -474,6 +554,7 @@ async function draw() {
     console.error(e);
   }
 }
+segmented("f-view", VIEWS, "view");
 segmented("f-skill", SKILLS, "skill");
 segmented("f-range", RANGES, "range");
 draw();

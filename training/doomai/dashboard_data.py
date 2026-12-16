@@ -2,6 +2,8 @@
 
     python -m doomai.dashboard_data --run real2
 
+    python -m doomai.dashboard_data --run lstm1 --compare scratch2   # also the Difference tab: lstm1 minus scratch2
+
 Writes progress.json (everything the page reads) plus training.csv and spec_scores.csv for a quick look elsewhere.
 Every field may be missing early in a run; the page shows a note instead of a chart then.
 """
@@ -28,7 +30,8 @@ HEAD_MAX = {"move": math.log(3), "strafe": math.log(3), "turn": math.log(3), "at
 # Rows and spec records from before the 7-tier split are read in today's numbers.
 TIER_KEYS = ("games", "exit", "dead", "timeout", "dead_at", "cap", "sectors", "kills", "since_progress", "end_stall", "timeout_since_progress",
              "upgrade_rate", "better_pickups", "level_weapons")
-REAL_TIERS = ("8", "9", "10")  # 10: real maps started near the exit (practice aid, not comparable to 8 and 9)
+REAL_TIERS = ("8", "9", "10")
+DIFF_KEYS = ("exit", "dead", "timeout", "games")  # per tier in the Difference tab, plus the layout level  # 10: real maps started near the exit (practice aid, not comparable to 8 and 9)
 
 
 def write(name: str, rows: list[dict]) -> None:
@@ -57,20 +60,52 @@ def training_lines(run: str) -> list[dict]:
     return rows
 
 
+def diag_by_update(run: str) -> dict[int, dict]:
+    """Every row of runs/<run>/diag.jsonl (one every 10 updates) by update, in today's tier numbers."""
+    path = RUNS / run / "diag.jsonl"
+    by_update = {}
+    if path.exists():
+        for line in path.read_text().splitlines():
+            if line.strip():
+                try:
+                    d = practice_row_now(json.loads(line))
+                except json.JSONDecodeError:  # a line being written right now
+                    continue
+                by_update[d["update"]] = d
+    return by_update
+
+
+def levels(d: dict) -> dict:
+    """Layout level (curriculum difficulty, 0-1) of each generated tier in one diag row."""
+    diff = d.get("difficulty") or []
+    return {f"t{i + 1}_level": v for i, v in enumerate(diff[:7])}
+
+
+def compare_rows(ref: str, updates: list[int]) -> list[dict]:
+    """The reference run's per-tier rates at the current run's updates: the row at the same update, or the reference's
+    latest row less than 10 updates before it (rows come every 10 updates). None past the reference's last row."""
+    by_update = diag_by_update(ref)
+    known = sorted(by_update)
+    rows = []
+    for u in updates:
+        before = [k for k in known if k <= u]
+        d = by_update[before[-1]] if before and u - before[-1] < 10 else None
+        row = {"update": u}
+        if d is not None:
+            row["ref_update"] = d["update"]
+            for t, s in d.get("tiers", {}).items():
+                row.update({f"t{t}_{k}": s.get(k) for k in DIFF_KEYS})
+            row.update(levels(d))
+        rows.append(row)
+    return rows
+
+
 def diagnostics(run: str, train: list[dict], max_rows: int = 400) -> tuple[list[dict], dict]:
     """Rows from runs/<run>/diag.jsonl (one every 10 updates, thinned to max_rows; the newest row is always kept),
     plus the newest row's per-tier detail (reward terms, skill and pack splits)."""
-    path = RUNS / run / "diag.jsonl"
-    if not path.exists():
+    by_update = diag_by_update(run)
+    if not by_update:
         return [], {}
-    by_update = {}
-    for line in path.read_text().splitlines():
-        if line.strip():
-            try:
-                d = practice_row_now(json.loads(line))
-            except json.JSONDecodeError:  # a line being written right now
-                continue
-            by_update[d["update"]] = d
     rows_all = [by_update[u] for u in sorted(by_update)]
     step = max(1, math.ceil(len(rows_all) / max_rows))
     picked = rows_all[::step]
@@ -87,6 +122,7 @@ def diagnostics(run: str, train: list[dict], max_rows: int = 400) -> tuple[list[
         move = d.get("action_share", {}).get("move")  # move head: 0 none, 1 MOVE_FORWARD, 2 MOVE_BACKWARD (submission/doomobs.py)
         if move and len(move) == 3:
             row["move_none"], row["move_fwd"], row["move_back"] = move
+        row.update(levels(d))
         for t, s in d.get("tiers", {}).items():
             row.update({f"t{t}_{k}": s.get(k) for k in TIER_KEYS})
             for skill, b in (s.get("by_skill") or {}).items():
@@ -143,6 +179,7 @@ def finite(x):
 def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("--run", required=True, help="the run now training")
+    p.add_argument("--compare", default=None, help="reference run for the Difference tab (this run minus it, at the same update)")
     args = p.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)
     for name in STALE:
@@ -158,7 +195,9 @@ def main() -> None:
         run_args = {}
     progress = {"run": args.run, "training": train, "spec_scores": spec, "real_maps": real, "diag": diag_rows, "diag_latest": diag_latest,
                 "snapshot_every": (run_args.get("save_every") or 20) * 10,
-                "real_skill_p": run_args.get("real_skill_p")}
+                "real_skill_p": run_args.get("real_skill_p"),
+                "compare": {"run": args.compare, "rows": compare_rows(args.compare, [r["update"] for r in diag_rows]),
+                            "last_update": max(diag_by_update(args.compare), default=None)} if args.compare else None}
     tmp = OUT / "progress.json.tmp"
     tmp.write_text(json.dumps(finite(progress), allow_nan=False))
     tmp.replace(OUT / "progress.json")
