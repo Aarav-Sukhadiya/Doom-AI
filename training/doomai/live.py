@@ -28,12 +28,12 @@ SHIPPED = REPO / "submission" / "weights" / "model.pt"
 def levels(seed: int):
     import vizdoom
 
-    from doomai.maps.generate import seeds_for
+    from doomai.maps.generate import EVAL_SEED_START, TIERS, seeds_for
 
     freedoom = str(Path(vizdoom.__file__).parent / "freedoom2.wad")
-    pools = {t: seeds_for("test", 50, start=10_000 * t) for t in (1, 2, 3, 4)}
+    pools = {t: seeds_for("test", 50, start=EVAL_SEED_START[t]) for t in TIERS}
     for k in itertools.count(seed):
-        for t in (1, 2, 3, 4):
+        for t in TIERS:
             yield ("tier", t, pools[t][k % 50])
         yield ("freedoom", freedoom, f"MAP{21 + k % 12:02d}")
 

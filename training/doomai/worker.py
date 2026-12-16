@@ -21,13 +21,14 @@ sys.path.insert(0, str(REPO / "submission"))
 from doomobs import observe  # noqa: E402
 from landmarks import LandmarkTracker  # noqa: E402
 
-TIER_COUNT = 4
-FREEDOOM_TIER = 5
-COMPLEX_TIER = 6  # stats tag for the complex tier-4 variant
-PACK_TIER = 7  # stats tag for community map packs (doomai.realmaps)
-NEAR_TIER = 8  # stats tag for real-map games started near the exit (practice only)
+from doomai.tiers import FREEDOOM as FREEDOOM_TIER  # noqa: E402  (stats tags, see doomai.tiers)
+from doomai.tiers import NEAR_EXIT as NEAR_TIER  # noqa: E402  (real-map games started near the exit, practice only)
+from doomai.tiers import PACKS as PACK_TIER  # noqa: E402  (community map packs, doomai.realmaps)
+from doomai.tiers import POOL_BASE as POOL_TIER_BASE  # noqa: E402  (curated pool maps: 10 + the map's category)
+from doomai.tiers import TIER_COUNT  # noqa: E402  (generated tiers 1-7)
+
+GAUNTLET_TIERS = (5, 6, 7)  # the gauntlet tiers: --gauntlet-ammo adds ammo to these
 TELEPORT_JUMP = 96.0  # map units moved in one decision (walking covers about 30) that only a teleport explains
-POOL_TIER_BASE = 10  # stats tag for curated pool maps (doomai.pool): 10 + the tier the map was labelled with
 POOL_EXIT_HINT = 0.05  # default exit-hint shaping on pool maps (reward per 64 units closer to the exit)
 FREEDOOM_TRAIN_MAPS = 28  # Freedoom 2 MAP01-28; MAP29, 30 and 32 are held out for testing, MAP31 is a cage
 FREEDOOM1_MAPS = [f"E{e}M{m}" for e in range(1, 5) for m in range(1, 10) if f"E{e}M{m}" not in ("E2M8", "E3M8")]  # boss maps: no exit line
@@ -44,7 +45,7 @@ def start_tracker(tracker: LandmarkTracker, env) -> None:
     tracker.odo.tic = max(0, int(env.privileged_state()["tic"]) - 1)
 
 
-def worker_main(remote, worker_id: int, envs_per_worker: int, difficulty, weights, seed: int, map_dir: str, reward_cfg: dict | None = None, hard_share: float = 0.0, freedoom_share: float = 0.0, tracker_cfg: dict | None = None, complex_share=None, practice: dict | None = None, combat=None):
+def worker_main(remote, worker_id: int, envs_per_worker: int, difficulty, weights, seed: int, map_dir: str, reward_cfg: dict | None = None, hard_share: float = 0.0, freedoom_share: float = 0.0, tracker_cfg: dict | None = None, practice: dict | None = None, combat=None):
     from doomai.envs.shaped import ShapedDoomEnv
     from doomai.maps.generate import generate, seeds_for
     from doomai.maps.grid import write_grid_wad
@@ -123,10 +124,9 @@ def worker_main(remote, worker_id: int, envs_per_worker: int, difficulty, weight
         # Explore-first curriculum: the tier's combat level sets the enemies apart from the layout
         # (hard_share games get the full layout but the current combat level). None = normal enemies.
         c = None if combat is None else round(float(combat[tier - 1]), 2)
-        rich = tier == 4 and complex_share is not None and build_rng.random() < complex_share[0]
-        mech = tier >= 2 and not rich and build_rng.random() < practice.get("mechanics_share", 0.0)
-        ammo = int(practice.get("tier4_ammo", 0)) if tier == 4 else 0
-        level = generate(tier, int(build_rng.choice(train_seeds)), difficulty=round(d, 2), complex=rich, mechanics=mech, extra_ammo=ammo, combat=c)
+        mech = 2 <= tier <= 6 and build_rng.random() < practice.get("mechanics_share", 0.0)
+        ammo = int(practice.get("gauntlet_ammo", 0)) if tier in GAUNTLET_TIERS else 0
+        level = generate(tier, int(build_rng.choice(train_seeds)), difficulty=round(d, 2), mechanics=mech, extra_ammo=ammo, combat=c)
         counter[0] += 1
         path = Path(map_dir) / f"w{worker_id}_e{i}_{counter[0]}.wad"
         write_grid_wad(level.grid, path, player_angle=level.player_angle)
@@ -135,7 +135,7 @@ def worker_main(remote, worker_id: int, envs_per_worker: int, difficulty, weight
         env.meta = {"difficulty": round(d, 2), "combat": 1.0 if c is None else c, "level_enemies": float(sum(g.count(c) for c in "zsidckl")), "level_hard": float(sum(g.count(c) for c in "ckl")),
                     "level_health": float(sum(g.count(c) for c in "hm")), "level_ammo": float(sum(g.count(c) for c in "ae")), "level_doors": float(g.count("D")), "level_weapons": float(g.count("g") + g.count("n")),
                     "level_steps": float(level.shortest_steps), "switch_exit": float(level.exit_kind == "switch"), "mechanics": float(bool(level.mechanics))}
-        return env, COMPLEX_TIER if rich else tier
+        return env, tier
 
     pending = [builder.submit(build, i) for i in range(envs_per_worker)]
 

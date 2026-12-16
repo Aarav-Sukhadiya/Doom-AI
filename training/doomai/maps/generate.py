@@ -1,10 +1,18 @@
 """Procedural training levels for the four evaluation tiers, built on the grid compiler.
 
 Rooms are rectangles attached to each other as a tree through 1-cell-wide corridors, so every map has
-branches and dead ends. Tier 1: combat arenas. Tier 2: 3-8 rooms with doors. Tier 3: the exit sits
-behind a locked door whose key is down another branch. Tier 4: two nested locks, ambushes, little ammo.
-Complex tier 4 (training and a separate test row only): 9-15 rooms, two or three locks whose keys may
-sit far back across the map, long corridors with a second door in them, and more enemies.
+branches and dead ends. Seven tiers, each a step up from the one before:
+  1. combat arenas;
+  2. 3-8 rooms with doors;
+  3. the exit sits behind a locked door whose key is down another branch;
+  4. halfway from 3 to 5: 5-9 rooms, two locks whose keys can be taken in either order, about five
+     enemies with at most one hard one, tier 3's health and ammo;
+  5. the gauntlet: two nested locks, ambushes, little ammo (the official tier 4 category);
+  6. halfway from 5 to 7: 8-12 rooms, two locks (now and then three), more doors, about nine enemies;
+  7. the complex gauntlet: 9-15 rooms, two or three locks whose keys may sit far back across the map,
+     long corridors with a second door in them, and more enemies.
+Tiers 5 and 7 were tier 4 and "complex tier 4" before the split and build exactly the same levels
+(SEED_TAG keeps their old random streams).
 
 The breadth-first solver here is training-only scaffolding (map validation and tick budgets); the
 agent never sees it.
@@ -27,7 +35,11 @@ KEYS = {"R": "r", "B": "b", "Y": "y"}
 WEAK = ("z", "i")  # zombieman and imp: the first enemies of the combat ramp
 COMBAT_MIXED = 0.4  # combat level from which shotgunners and demons join
 COMBAT_HARD = 0.7  # combat level from which chaingunners, cacodemons and the like join (tiers that have them)
-TIERS = (1, 2, 3, 4)
+TIERS = (1, 2, 3, 4, 5, 6, 7)
+SEED_TAG = {1: "1", 2: "2", 3: "3", 4: "3.5", 5: "4", 6: "4.5", 7: "4c"}  # random-stream names; 5 and 7 keep tier 4's and complex tier 4's
+# First seed of each tier's validation and test levels (doomai.evaluate, doomai.spec_test). Tiers 5 and 7 keep the
+# starts old tier 4 and the complex row had, so their levels match results recorded before the 7-tier split.
+EVAL_SEED_START = {1: 10_000, 2: 20_000, 3: 30_000, 4: 50_000, 5: 40_000, 6: 60_000, 7: 40_000}
 
 
 @dataclass
@@ -57,7 +69,6 @@ class Level:
     exit_kind: str
     locks: list[str] = field(default_factory=list)
     shortest_steps: int = 0
-    complex: bool = False
     mechanics: str = ""  # lift / gate / tele: real-map mechanics in this practice level
 
 
@@ -370,9 +381,9 @@ def _enemies(count: int, pool: list, combat: float | None) -> tuple[int, list]:
     return n, pool
 
 
-def _build(tier: int, rng: random.Random, difficulty: float, complex_: bool = False, mechanics: bool = False, combat: float | None = None):
+def _build(tier: int, rng: random.Random, difficulty: float, mechanics: bool = False, combat: float | None = None):
     canvas = _Canvas(72)
-    max_corridor = 6 if complex_ else 4
+    max_corridor = {6: 5, 7: 6}.get(tier, 4)
     if tier == 1:
         size = (6 + int(5 * difficulty), 9 + int(6 * difficulty))
         n_rooms = 1 + (rng.random() < 0.5)
@@ -382,7 +393,13 @@ def _build(tier: int, rng: random.Random, difficulty: float, complex_: bool = Fa
     elif tier == 3:
         size = (3, 7)
         n_rooms = rng.randint(4, 5 + int(3 * difficulty))
-    elif complex_:
+    elif tier == 4:
+        size = (3, 7)
+        n_rooms = rng.randint(5, 6 + int(3 * difficulty))
+    elif tier == 6:
+        size = (3, 7)
+        n_rooms = rng.randint(8, 9 + int(3 * difficulty))
+    elif tier == 7:
         size = (3, 7)
         n_rooms = rng.randint(9, 11 + int(4 * difficulty))
     else:
@@ -407,8 +424,9 @@ def _build(tier: int, rng: random.Random, difficulty: float, complex_: bool = Fa
         for i, r in enumerate(rooms[1:], 1):
             if rng.random() < 0.6:
                 canvas.g[r.door[0]][r.door[1]] = "D"
-    if tier in (3, 4):
-        n_locks = 1 if tier == 3 else 3 if complex_ and rng.random() < 0.3 + 0.4 * difficulty else 2
+    if tier >= 3:
+        three_locks = {6: 0.05 + 0.1 * difficulty, 7: 0.3 + 0.4 * difficulty}
+        n_locks = 1 if tier == 3 else 3 if tier in three_locks and rng.random() < three_locks[tier] else 2
         colours = rng.sample(list(KEYS), n_locks)
         path = _path_to_root(rooms, exit_room)
         lockable = [i for i in path if i != 0]
@@ -417,7 +435,9 @@ def _build(tier: int, rng: random.Random, difficulty: float, complex_: bool = Fa
         for colour, lock_room in zip(colours, lock_rooms):
             behind = _subtree(rooms, lock_room)
             open_rooms = [i for i in range(len(rooms)) if i not in behind and i not in blocked]
-            nested = tier == 4 and locks and not (complex_ and rng.random() < 0.5)
+            # A nested lock's key sits behind the lock before it. Tier 4 never nests (either key first), 5 always,
+            # 6 three times in four, 7 one time in two.
+            nested = tier >= 5 and locks and not (tier >= 6 and rng.random() < (0.25 if tier == 6 else 0.5))
             if nested:
                 open_rooms = [i for i in _subtree(rooms, lock_rooms[len(locks) - 1]) if i not in behind] or open_rooms
             if len(open_rooms) > 1:
@@ -431,11 +451,11 @@ def _build(tier: int, rng: random.Random, difficulty: float, complex_: bool = Fa
             locks.append(colour)
             blocked |= behind
         for i, r in enumerate(rooms[1:], 1):
-            if canvas.g[r.door[0]][r.door[1]] == "." and rng.random() < (0.75 if complex_ else 0.4):
+            if canvas.g[r.door[0]][r.door[1]] == "." and rng.random() < {6: 0.55, 7: 0.75}.get(tier, 0.4):
                 canvas.g[r.door[0]][r.door[1]] = "D"
-        if complex_:
+        if tier >= 6:
             for r in rooms[1:]:
-                if len(r.corridor) >= 4 and rng.random() < 0.6:
+                if len(r.corridor) >= 4 and rng.random() < (0.3 if tier == 6 else 0.6):
                     yy, xx = r.corridor[0]
                     if canvas.g[yy][xx] == ".":
                         canvas.g[yy][xx] = "D"
@@ -460,7 +480,17 @@ def _build(tier: int, rng: random.Random, difficulty: float, complex_: bool = Fa
     elif tier == 3:
         n, pool = _enemies(rng.randint(1, 2 + int(3 * difficulty)), HITSCAN + MELEE_PROJ, combat)
         _populate(canvas, rooms, rng, n, pool, rng.randint(1, 2), rng.randint(1, 2), rng.randint(0, 1))
-    elif complex_:
+    elif tier == 4:
+        n, pool = _enemies(rng.randint(3, 4 + int(3 * difficulty)), HITSCAN + MELEE_PROJ, combat)
+        hard = n > 0 and (combat is None or combat >= COMBAT_HARD) and rng.random() < 0.6  # at most one hard enemy
+        _populate(canvas, rooms, rng, n - hard, pool, rng.randint(1, 2), rng.randint(1, 2), rng.randint(0, 1))
+        if hard:
+            _populate(canvas, rooms, rng, 1, HARD, 0, 0, 0)
+    elif tier == 6:
+        pool = HITSCAN + MELEE_PROJ + HARD
+        n, pool = _enemies(rng.randint(5, 7 + int(6 * difficulty)), pool, combat)
+        _populate(canvas, rooms, rng, n, pool, rng.randint(0, 3), rng.randint(0, 2), rng.randint(0, 1))
+    elif tier == 7:
         pool = HITSCAN + MELEE_PROJ + HARD
         n, pool = _enemies(rng.randint(6, 8 + int(7 * difficulty)), pool, combat)
         _populate(canvas, rooms, rng, n, pool, rng.randint(1, 3), rng.randint(1, 2), rng.randint(0, 1))
@@ -471,8 +501,8 @@ def _build(tier: int, rng: random.Random, difficulty: float, complex_: bool = Fa
     return _crop(canvas), exit_kind, locks, applied
 
 
-EXPECTED_LOCKS = {1: 0, 2: 0, 3: 1, 4: 2}
-TICK_FLOOR = {1: 2100, 2: 3150, 3: 4200, 4: 4200}
+EXPECTED_LOCKS = {1: (0,), 2: (0,), 3: (1,), 4: (2,), 5: (2,), 6: (2, 3), 7: (2, 3)}
+TICK_FLOOR = {1: 2100, 2: 3150, 3: 4200, 4: 4200, 5: 4200, 6: 5250, 7: 6300}
 
 
 WEAPON_CHANCE = (("g", 0.5), ("n", 0.2))
@@ -525,31 +555,29 @@ def _all_reachable(lines: list[str]) -> bool:
     return len(seen) == open_cells
 
 
-def generate(tier: int, seed: int, difficulty: float = 1.0, complex: bool = False, mechanics: bool = False, extra_ammo: int = 0, combat: float | None = None) -> Level:
-    """A solvable level for `tier` (1-4). `difficulty` in [0, 1] scales size and enemy count.
-    `complex` (tier 4 only) builds the larger variant with more doors and up to three locks.
-    `mechanics` (tiers 2-4, practice only) adds lifts, remote switches with gates and teleporters.
+def generate(tier: int, seed: int, difficulty: float = 1.0, mechanics: bool = False, extra_ammo: int = 0, combat: float | None = None) -> Level:
+    """A solvable level for `tier` (1-7, see the module docstring). `difficulty` in [0, 1] scales size and enemy count.
+    `mechanics` (tiers 2-7, practice only) adds lifts, remote switches with gates and teleporters.
     `extra_ammo` (practice only) adds that many ammo pickups from a separate random stream, so the
     level is otherwise the same as without it.
     `combat` (practice only, explore-first curriculum) in [0, 1] sets the enemies apart from the layout:
     0 = no enemies and no weapon pickups, 1 or None = the tier's normal enemies; see _enemies."""
     if tier not in TIERS:
         raise ValueError(f"tier must be one of {TIERS}")
-    if complex and tier != 4:
-        raise ValueError("only tier 4 has a complex variant")
     if mechanics and tier == 1:
-        raise ValueError("tier 1 is a single arena; mechanics need tiers 2-4")
-    tag = ("c" if complex else "") + ("m" if mechanics else "")
-    rng = random.Random(f"{tier}{tag}-{seed}-{difficulty:.3f}")
+        raise ValueError("tier 1 is a single arena; mechanics need tiers 2-7")
+    name = SEED_TAG[tier]
+    tag = name + ("m" if mechanics else "")
+    rng = random.Random(f"{tag}-{seed}-{difficulty:.3f}")
     for _ in range(50):
         try:
-            built = _build(tier, rng, difficulty, complex, mechanics, combat)
+            built = _build(tier, rng, difficulty, mechanics, combat)
         except IndexError:
             continue
         if built is None:
             continue
         lines, exit_kind, locks, applied = built
-        if sum(ch == "P" for line in lines for ch in line) != 1 or not (len(locks) == EXPECTED_LOCKS[tier] or complex and len(locks) == 3):
+        if sum(ch == "P" for line in lines for ch in line) != 1 or len(locks) not in EXPECTED_LOCKS[tier]:
             continue
         if not _all_reachable(lines):
             continue
@@ -557,12 +585,12 @@ def generate(tier: int, seed: int, difficulty: float = 1.0, complex: bool = Fals
         if moves is None:
             continue
         steps = moves * 2
-        ticks = int(min(10500, max(6300 if complex else TICK_FLOOR[tier], steps * 4 * 5)))
+        ticks = int(min(10500, max(TICK_FLOOR[tier], steps * 4 * 5)))
         if combat is None or combat > 0.0:
-            lines = _add_weapons(lines, random.Random(f"weapons-{tier}{'c' if complex else ''}-{seed}-{difficulty:.3f}"))
+            lines = _add_weapons(lines, random.Random(f"weapons-{name}-{seed}-{difficulty:.3f}"))
         if extra_ammo:
-            lines = _add_ammo(lines, random.Random(f"ammo-{tier}{tag}-{seed}-{difficulty:.3f}"), extra_ammo)
-        return Level("\n".join(lines), tier, seed, rng.randrange(0, 360, 45), ticks, exit_kind, locks, steps, complex, ",".join(applied))
+            lines = _add_ammo(lines, random.Random(f"ammo-{tag}-{seed}-{difficulty:.3f}"), extra_ammo)
+        return Level("\n".join(lines), tier, seed, rng.randrange(0, 360, 45), ticks, exit_kind, locks, steps, ",".join(applied))
     raise RuntimeError(f"could not build a solvable tier {tier} level for seed {seed}")
 
 

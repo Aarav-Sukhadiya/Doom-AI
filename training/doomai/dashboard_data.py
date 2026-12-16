@@ -15,6 +15,8 @@ import math
 import re
 from pathlib import Path
 
+from doomai.tiers import FREEDOOM, PACKS, practice_row_now, spec_record_now
+
 REPO = Path(__file__).resolve().parents[2]
 RUNS = REPO / "runs"
 OUT = RUNS / "dashboard"
@@ -22,10 +24,11 @@ LINE = re.compile(r"\[\s*([\d.]+) min\] update (\d+) steps (\d+)\s+(\d+)/s kl ([
 STALE = ("validation.csv", "shipped.csv", "best_attempts.csv", "spec_latest_maps.csv")  # written by older versions
 
 HEAD_MAX = {"move": math.log(3), "strafe": math.log(3), "turn": math.log(3), "attack": math.log(2), "use": math.log(2), "weapon": math.log(2)}
-# Practice tiers in diag.jsonl: 1-4 generated, 6 complex tier 4, 5 Freedoom, 7 community packs.
+# Practice tiers in diag.jsonl (doomai.tiers): 1-7 generated, 8 Freedoom, 9 community packs, 10 started near the exit.
+# Rows and spec records from before the 7-tier split are read in today's numbers.
 TIER_KEYS = ("games", "exit", "dead", "timeout", "dead_at", "cap", "sectors", "kills", "since_progress", "end_stall", "timeout_since_progress",
              "upgrade_rate", "better_pickups", "level_weapons")
-REAL_TIERS = ("5", "7", "8")  # 8: real maps started near the exit (practice aid, not comparable to 5 and 7)
+REAL_TIERS = ("8", "9", "10")  # 10: real maps started near the exit (practice aid, not comparable to 8 and 9)
 
 
 def write(name: str, rows: list[dict]) -> None:
@@ -64,7 +67,7 @@ def diagnostics(run: str, train: list[dict], max_rows: int = 400) -> tuple[list[
     for line in path.read_text().splitlines():
         if line.strip():
             try:
-                d = json.loads(line)
+                d = practice_row_now(json.loads(line))
             except json.JSONDecodeError:  # a line being written right now
                 continue
             by_update[d["update"]] = d
@@ -103,22 +106,22 @@ def spec_results(run: str) -> tuple[list[dict], list[dict]]:
     spec, real = [], []
     for f in (RUNS / "spec").glob("*_u*.json"):
         try:
-            d = json.loads(f.read_text())
+            d = spec_record_now(json.loads(f.read_text()))
         except (json.JSONDecodeError, OSError):
             continue
         s = d.get("summary", {})
         t = s.get("tiers", {})
         maps = d.get("maps", [])
-        held = [m for m in maps if m.get("tier") in (9, 10)]
+        held = [m for m in maps if m.get("tier") in (FREEDOOM, PACKS)]
         row = {"run": d.get("run"), "update": d.get("update"), "snapshot": d.get("snapshot"), "tested_at": d.get("at", "").replace("T", " ")[:16],
                "quick": d.get("quick"), "total": s.get("total"), "real_exits": sum(bool(m["exit"]) for m in held), "real_maps": len(held)}
-        for name, k in (("tier1", "1"), ("tier2", "2"), ("tier3", "3"), ("tier4", "4"), ("freedoom", "9"), ("packs", "10")):
+        for name, k in [(f"tier{t}", str(t)) for t in range(1, 8)] + [("freedoom", str(FREEDOOM)), ("packs", str(PACKS))]:
             row.update({f"{name}_pts": t.get(k, {}).get("points"), f"{name}_exit": t.get(k, {}).get("exit_rate"),
                         f"{name}_died": t.get(k, {}).get("died"), f"{name}_maps": t.get(k, {}).get("maps")})
         spec.append(row)
         if d.get("run") == run:
             for m in held:
-                real.append({"update": d["update"], "map": m["map"], "kind": "Freedoom" if m["tier"] == 9 else "Community",
+                real.append({"update": d["update"], "map": m["map"], "kind": "Freedoom" if m["tier"] == FREEDOOM else "Community",
                              "result": "Exit" if m["exit"] else "Died" if m["dead"] else "Out of time", "areas": m.get("areas"),
                              "kills": m.get("kills"), "keys": m.get("keys"), "seconds": round(m.get("tics", 0) / 35), "points": round(m["points"]["total"], 1)})
     spec.sort(key=lambda r: (str(r["run"]), r["update"] or 0))

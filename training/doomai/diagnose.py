@@ -15,8 +15,11 @@ from pathlib import Path
 
 import numpy as np
 
+from doomai.tiers import practice_row_now, spec_record_now
+
 REPO = Path(__file__).resolve().parents[2]
-TIER = {"1": "t1 combat", "2": "t2 rooms", "3": "t3 keycard", "4": "t4 gauntlet", "5": "freedoom", "6": "t4 complex", "7": "community", "8": "real near exit"}
+TIER = {"1": "t1 combat", "2": "t2 rooms", "3": "t3 keycard", "4": "t4 two keys", "5": "t5 gauntlet", "6": "t6 bigger", "7": "t7 complex",
+        "8": "freedoom", "9": "community", "10": "real near exit"}  # doomai.tiers
 MAX_ENT = {"move": np.log(3), "strafe": np.log(3), "turn": np.log(3), "attack": np.log(2), "use": np.log(2), "weapon": np.log(2)}
 
 
@@ -72,22 +75,22 @@ def spec(run: str) -> None:
         return
     print("\nSpec tests (locked levels)")
     for f in files[-6:]:
-        s = json.loads(f.read_text())["summary"]
+        s = spec_record_now(json.loads(f.read_text()))["summary"]
         t = s["tiers"]
         print(f"  u{f.stem.split('_u')[1]:>5s} total {s['total']:5.1f}  " + "  ".join(
-            f"{k}:{pct(t[k]['exit_rate'])}/{pct(t[k]['died'])}d" for k in ("1", "2", "3", "4", "8", "7") if k in t))
-    d = json.loads(files[-1].read_text())
+            f"{k}:{pct(t[k]['exit_rate'])}/{pct(t[k]['died'])}d" for k in ("1", "2", "3", "4", "5", "6", "7", "15") if k in t))
+    d = spec_record_now(json.loads(files[-1].read_text()))
     maps = [m for m in d["maps"] if "diag" in m]
     if not maps:
         return
     print(f"  Causes on {d['snapshot']}:")
-    for tier in (1, 2, 3, 4, 8, 7):
+    for tier in (1, 2, 3, 4, 5, 6, 7, 15):
         ms = [m for m in maps if m["tier"] == tier]
         dead = [m for m in ms if m["dead"]]
         stuck = [m for m in ms if not m["exit"] and not m["dead"]]
         if not ms:
             continue
-        line = f"    tier {({8: '4c', 7: '3m'}).get(tier, tier)}: {len(dead)} died"
+        line = f"    tier {({15: '3m'}).get(tier, tier)}: {len(dead)} died"
         if dead:
             line += (f" ({sum(m['diag']['end_ammo'] <= 0 for m in dead)} with no ammo, {sum(m['diag']['end_weapon'] <= 1 for m in dead)} on fist,"
                      f" {sum(m['keys'] == 0 for m in dead)} before any key)")
@@ -103,7 +106,7 @@ def main() -> None:
     p.add_argument("--rows", type=int, default=4)
     args = p.parse_args()
     path = REPO / "runs" / args.run / "diag.jsonl"
-    rows = [json.loads(line) for line in path.read_text().splitlines() if line.strip()] if path.exists() else []
+    rows = [practice_row_now(json.loads(line)) for line in path.read_text().splitlines() if line.strip()] if path.exists() else []
     if rows:
         outcomes(rows, args.rows)
         terms(rows)

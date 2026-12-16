@@ -6,13 +6,14 @@ It reads every new runs/spec/<run>_u<N>.json (25 locked test levels per tier) an
 runs/<run>/tier_weights.json, which the trainer picks up without restarting. Decisions use the mean of
 the last two spec tests, so one lucky result cannot switch stages.
 
-    Stage 1, rooms and keycards   weights 0.5 / 1.5 / 1.5 / 0.5   until tiers 2 and 3 both reach the exit 80%
-    Stage 2, combat               weights 1.5 / 0.75 / 0.75 / 0.5 until tier 1 reaches 70% exits and at most 25% deaths
-    Stage 3, the gauntlet         weights 1 / 1 / 1 / 1.5          everything learned, put to work on tier 4
+Weights are for generated tiers 1-7 (doomai.tiers):
+    Stage 1, rooms and keycards   1.5 on tiers 2 and 3, 1 on 4, 0.5 on 1 and 5  until tiers 2 and 3 both reach the exit 80%
+    Stage 2, combat               1.5 on tier 1, 0.75 on 2 and 3                until tier 1 reaches 70% exits and at most 25% deaths
+    Stage 3, the gauntlet         1 on tiers 1-3, 1.25 on 4, 1.5 on 5, 0.5 on 6  everything learned, put to work on tier 5
 If tier 2 or 3 falls below 70% in a later stage, it goes back to stage 1.
-    Stage 4, combat and gauntlet  weights 1.25 / 1 / 1 / 1.25     chosen by hand (--stage 4); goes back to
-                                                                   stage 1 only if tier 2 or 3 falls below 60% Tier 4 always keeps at least
-half weight so it is not forgotten. Stop it with: touch runs/<run>/NOFOCUS
+    Stage 4, combat and gauntlet  1.25 on tiers 1 and 5, 1 on 2-4, 0.5 on 6      chosen by hand (--stage 4); goes back to
+                                                                                 stage 1 only if tier 2 or 3 falls below 60%
+Tier 5 (the official tier 4 category) always keeps at least half weight so it is not forgotten; tier 7 is left out. Stop it with: touch runs/<run>/NOFOCUS
 """
 
 from __future__ import annotations
@@ -23,12 +24,14 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+from doomai.tiers import spec_record_now
+
 REPO = Path(__file__).resolve().parents[2]
 STAGES = {
-    1: ([0.5, 1.5, 1.5, 0.5], "stage 1: rooms and keycards until tiers 2 and 3 reach 80% exits"),
-    2: ([1.5, 0.75, 0.75, 0.5], "stage 2: combat until tier 1 reaches 70% exits and at most 25% deaths"),
-    3: ([1.0, 1.0, 1.0, 1.5], "stage 3: the gauntlet, tier 4 with everything learned"),
-    4: ([1.25, 1.0, 1.0, 1.25], "stage 4: more combat and gauntlet, rooms and keycards kept at their usual share"),
+    1: ([0.5, 1.5, 1.5, 1.0, 0.5, 0.0, 0.0], "stage 1: rooms and keycards until tiers 2 and 3 reach 80% exits"),
+    2: ([1.5, 0.75, 0.75, 0.6, 0.5, 0.0, 0.0], "stage 2: combat until tier 1 reaches 70% exits and at most 25% deaths"),
+    3: ([1.0, 1.0, 1.0, 1.25, 1.5, 0.5, 0.0], "stage 3: the gauntlet, tier 5 with everything learned"),
+    4: ([1.25, 1.0, 1.0, 1.0, 1.25, 0.5, 0.0], "stage 4: more combat and gauntlet, rooms and keycards kept at their usual share"),
 }
 
 
@@ -71,15 +74,15 @@ def main() -> None:
     write(stage, "start")
     while not (run_dir / "NOFOCUS").exists():
         results = sorted(spec_dir.glob(f"{args.run}_u*.json"), key=lambda f: int(f.stem.split("_u")[1]))
-        results = [json.loads(f.read_text()) for f in results]
+        results = [spec_record_now(json.loads(f.read_text())) for f in results]
         results = [r for r in results if r.get("per_tier", 10) >= 25]
         new = [r for r in results if r["update"] not in seen]
         if new:
             seen.update(r["update"] for r in new)
             recent = results[-2:]
-            t = {k: recent[-1]["summary"]["tiers"][str(k)] for k in (1, 2, 3, 4)}
+            t = {k: recent[-1]["summary"]["tiers"][str(k)] for k in (1, 2, 3, 5)}
             log(f"update {recent[-1]['update']}: exits t1 {t[1]['exit_rate']:.0%} t2 {t[2]['exit_rate']:.0%} t3 {t[3]['exit_rate']:.0%} "
-                f"t4 {t[4]['exit_rate']:.0%}, t1 deaths {t[1]['died']:.0%} (stage {stage})")
+                f"t5 {t[5]['exit_rate']:.0%}, t1 deaths {t[1]['died']:.0%} (stage {stage})")
             nxt = decide(stage, recent)
             if nxt != stage:
                 stage = nxt

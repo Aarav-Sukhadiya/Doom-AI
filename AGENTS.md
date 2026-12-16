@@ -67,11 +67,15 @@ applies). `runs/NAME/tier_weights.json` changes the tier mix while it runs. `NOS
 - `torch.load` of a checkpoint dict needs `weights_only=False`; `submission/weights/model.pt` is a plain state dict.
 - Validation (20 levels per tier) and the spec test (25) are noisy: one tier moves about 9 points between runs.
   Compare candidates on 100 levels per tier before replacing the submitted agent.
+- Generated levels come in seven tiers (`training/doomai/tiers.py`); tiers 1, 2, 3 and 5 stand in for the official
+  categories 1-4, and 4 and 6 are in-between steps. Tier 5 and tier 7 were "tier 4" and "complex tier 4" before
+  the split and build the same levels from the same seeds. Older logs, checkpoints and spec results use the old
+  numbers; read them through `tiers.practice_row_now` / `spec_record_now` (the trainer widens old checkpoints itself).
 - Freedoom 2 MAP31 starts the player in a cage it cannot leave.
 - `submission/` may not contain `atan2` anywhere (`test_compliance.py` scans for it), even for preprocessing.
 - Near-exit practice starts (`--near-exit`) move the player with the `warp` console command and collect keys by
   warping onto them; some keys cannot be collected that way, so the start is chosen from the keys actually held.
-  Those games are logged as tier 8 and are not comparable to tiers 5 and 7. Only spots and keys connected to the
+  Those games are logged as tier 10 and are not comparable to tiers 8 and 9. Only spots and keys connected to the
   last player 1 start are used: earlier player 1 starts are voodoo dolls, which some maps (the `gd` pack) keep in a
   sealed room beside the exit line.
 - Some real maps cannot be finished by walking to an exit (the `gd` deathmatch pack, whose exit lines sit in sealed

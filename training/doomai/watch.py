@@ -165,14 +165,14 @@ def main() -> None:
     p.add_argument("--video", default="", help="also save the replay as this .mp4")
     args = p.parse_args()
 
-    from doomai.maps.generate import generate, seeds_for
+    from doomai.maps.generate import EVAL_SEED_START, generate, seeds_for
     from doomai.maps.grid import write_grid_wad
 
     OUT.mkdir(parents=True, exist_ok=True)
     jobs = []
     if args.all:
-        for tier in (1, 2, 3, 4):
-            jobs.append(("tier", tier, seeds_for("val", args.seed + 1, start=10_000 * tier)[args.seed]))
+        for tier in (1, 2, 3, 4, 5, 6, 7):
+            jobs.append(("tier", tier, seeds_for("val", args.seed + 1, start=EVAL_SEED_START[tier])[args.seed]))
         jobs.append(("wad", str(REPO / "maps" / "two_rooms.wad"), 0))
     elif args.freedoom:
         jobs.append(("wad", str(Path(vd.__file__).parent / "freedoom2.wad"), 0))
@@ -180,7 +180,7 @@ def main() -> None:
     elif args.wad:
         jobs.append(("wad", str(Path(args.wad).resolve()), 0))
     else:
-        jobs.append(("tier", args.tier, seeds_for("val", args.seed + 1, start=10_000 * args.tier)[args.seed]))
+        jobs.append(("tier", args.tier, seeds_for("val", args.seed + 1, start=EVAL_SEED_START[args.tier])[args.seed]))
 
     w, h = (int(v) for v in args.res.split("x"))
     video = None

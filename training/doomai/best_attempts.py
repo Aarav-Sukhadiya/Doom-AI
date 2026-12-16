@@ -38,10 +38,10 @@ os.environ.setdefault("OMP_NUM_THREADS", "1")
 REPO = Path(__file__).resolve().parents[2]
 OUT = REPO / "runs" / "best_attempts"
 HARD_MAPS = (
-    ("tier4_40223", 4, 40223, None),
-    ("tier4_40051", 4, 40051, None),
-    ("tier4_40204", 4, 40204, None),
-    ("freedoom_MAP29", 9, 0, "MAP29"),  # MAP31 starts the player in a cage it cannot leave
+    ("tier5_40223", 5, 40223, None),  # tier 5 was tier 4 before the 7-tier split: same levels
+    ("tier5_40051", 5, 40051, None),
+    ("tier5_40204", 5, 40204, None),
+    ("freedoom_MAP29", 8, 0, "MAP29"),  # MAP31 starts the player in a cage it cannot leave
 )
 
 

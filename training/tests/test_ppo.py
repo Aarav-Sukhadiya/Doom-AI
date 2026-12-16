@@ -196,3 +196,40 @@ def test_upgrade_rate_counts_only_games_with_a_weapon_on_the_floor():
     assert s["upgrade_rate"] == 0.5
     assert s["better_pickups"] == pytest.approx(2 / 3)
     assert "upgrade_rate" not in tier_summary([dict(base, level_weapons=0.0, better_pickups=0.0)])
+
+
+def test_old_four_tier_checkpoints_widen_to_seven_tiers():
+    """Before the split, tier 4 was today's tier 5; new tiers 4, 6 and 7 start from the fill value."""
+    from doomai.ppo import widen_tiers
+
+    assert widen_tiers([0.1, 0.2, 0.3, 0.4], 0.0) == [0.1, 0.2, 0.3, 0.0, 0.4, 0.0, 0.0]
+    assert widen_tiers([1.0, 1.0, 1.0, 0.9]) == [1.0, 1.0, 1.0, 0.9, 0.9, 0.9, 0.9]
+    assert widen_tiers([0.5] * 7, 0.0) == [0.5] * 7 and widen_tiers(None, 0.0) is None
+    with pytest.raises(ValueError):
+        widen_tiers([1.0] * 5)
+
+
+def test_old_records_read_in_todays_tier_numbers():
+    from doomai.tiers import practice_row_now, spec_record_now
+
+    row = {"difficulty": [1.0, 1.0, 1.0, 0.8], "combat": [1.0, 1.0, 1.0, 0.7], "tiers": {"1": {"exit": 0.9}, "4": {"exit": 0.4}, "5": {"exit": 0.1}, "6": {"exit": 0.2}, "8": {"exit": 0.3}}}
+    now = practice_row_now(row)
+    assert now["tiers"] == {"1": {"exit": 0.9}, "5": {"exit": 0.4}, "8": {"exit": 0.1}, "7": {"exit": 0.2}, "10": {"exit": 0.3}}
+    assert now["combat"] == [1.0, 1.0, 1.0, None, 0.7, None, None]
+    new_row = dict(row, difficulty=[1.0] * 7)
+    assert practice_row_now(new_row) is new_row
+
+    old = {"summary": {"tiers": {"4": {"name": "Full gauntlet"}, "8": {"name": "Complex gauntlet (tier 4 variant)"}, "9": {}, "10": {}, "7": {}}},
+           "maps": [{"tier": 4}, {"tier": 9}, {"tier": 1}]}
+    now = spec_record_now(old)
+    assert sorted(now["summary"]["tiers"], key=int) == ["5", "7", "8", "9", "15"]
+    assert [m["tier"] for m in now["maps"]] == [5, 8, 1]
+    current = {"summary": {"tiers": {"4": {"name": "Two locks, either order (between 3 and 5)"}}}, "maps": []}
+    assert spec_record_now(current) is current
+
+
+def test_scores_weigh_the_official_categories_on_tiers_1_2_3_and_5():
+    from doomai import evaluate, spec_test
+
+    assert spec_test.TIER_WEIGHT == {1: 1, 2: 2, 3: 3, 5: 4}
+    assert {t: w for t, w in evaluate.TIER_WEIGHT.items() if 1 <= t <= 7} == {1: 1.0, 2: 2.0, 3: 3.0, 4: 0.0, 5: 4.0, 6: 0.0, 7: 0.0}

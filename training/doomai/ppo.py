@@ -37,14 +37,42 @@ from doomnet import USE_COOLDOWN, DoomNet, decode_action, log_prob_entropy, samp
 from doomnet import split_logits  # noqa: E402
 from doomobs import HEADS, next_use_cooldown  # noqa: E402
 
-from doomai.worker import worker_main  # noqa: E402
+from doomai.worker import FREEDOOM_TIER, NEAR_TIER, PACK_TIER, POOL_TIER_BASE, TIER_COUNT, worker_main  # noqa: E402
 
 # Parameter-name prefixes of input branches that --init may add to an older checkpoint (zero-initialised).
 NEW_BRANCH_PREFIXES = ("slot_", "crumb_", "map_", "weapon.", "space_", "clock_", "entv_")
 
-TIER_COUNT = 4
-POOL_TIER_BASE = 10  # pool maps are logged as tiers 11-14 (doomai.worker.POOL_TIER_BASE + the map's tier)
-STAT_TIERS = list(range(1, TIER_COUNT + 5)) + [POOL_TIER_BASE + t for t in range(1, TIER_COUNT + 1)]
+# Stats tags: generated tiers 1-7, Freedoom 8, community packs 9, real maps started near the exit 10, and the
+# curated pool 11-14 (POOL_TIER_BASE + the official category, 1-4, each pool map was labelled with).
+POOL_CATEGORIES = 4
+STAT_TIERS = list(range(1, NEAR_TIER + 1)) + [POOL_TIER_BASE + t for t in range(1, POOL_CATEGORIES + 1)]
+from doomai.tiers import OLD_TIER_COUNT  # noqa: E402  (checkpoints from before the 7-tier split: tiers 1-4)
+
+
+def widen_tiers(values, fill_new: float | None = None):
+    """A checkpoint's per-tier curriculum list in today's numbering. Before the 7-tier split there were 4 tiers:
+    old tier 4 is today's tier 5. New tiers 4, 6 and 7 get fill_new, or old tier 4's value when None."""
+    if values is None or len(values) == TIER_COUNT:
+        return values
+    if len(values) != OLD_TIER_COUNT:
+        raise ValueError(f"expected {OLD_TIER_COUNT} or {TIER_COUNT} tiers, got {len(values)}")
+    t1, t2, t3, old4 = values
+    new = old4 if fill_new is None else fill_new
+    return [t1, t2, t3, new, old4, new, new]
+
+
+def status_part(t: int, hist, difficulty, combat) -> str:
+    """One tier's piece of the progress line."""
+    mean = lambda k: np.mean([s[k] for s in hist])  # noqa: E731
+    if t <= TIER_COUNT:
+        return f"t{t}:exit={mean('exit'):.2f}/d={difficulty[t-1]:.1f}" + (f"/c={combat[t-1]:.1f}" if combat is not None else "")
+    if t == FREEDOOM_TIER:
+        return f"freedoom:exit={mean('exit'):.2f}/areas={mean('sectors'):.0f}"
+    if t == PACK_TIER:
+        return f"packs:exit={mean('exit'):.2f}/areas={mean('sectors'):.0f}/dead={mean('dead'):.2f}"
+    if t == NEAR_TIER:
+        return f"near:exit={mean('exit'):.2f}/dead={mean('dead'):.2f}"
+    return f"pool{t - POOL_TIER_BASE}:exit={mean('exit'):.2f}/dead={mean('dead'):.2f}"
 
 
 def tier_label(t: int) -> str:
@@ -250,10 +278,10 @@ def branch_scale(net, xt: dict, prev) -> dict:
 
 
 class Workers:
-    def __init__(self, n: int, per: int, difficulty, weights, seed: int, map_dir: str, reward: dict | None = None, hard_share: float = 0.0, freedoom_share: float = 0.0, tracker_cfg: dict | None = None, complex_share=None, practice: dict | None = None, combat=None):
+    def __init__(self, n: int, per: int, difficulty, weights, seed: int, map_dir: str, reward: dict | None = None, hard_share: float = 0.0, freedoom_share: float = 0.0, tracker_cfg: dict | None = None, practice: dict | None = None, combat=None):
         self.n, self.per = n, per
         self.combat = combat
-        self.complex_share, self.practice = complex_share, practice
+        self.practice = practice
         self.tracker_cfg = tracker_cfg or {}
         self.reward, self.hard_share, self.freedoom_share = reward, hard_share, freedoom_share
         self.difficulty, self.weights, self.seed, self.map_dir = difficulty, weights, seed, map_dir
@@ -265,7 +293,7 @@ class Workers:
 
     def _start(self, i: int, seed: int) -> None:
         parent, child = self.ctx.Pipe()
-        p = self.ctx.Process(target=worker_main, args=(child, i, self.per, self.difficulty, self.weights, seed, self.map_dir, self.reward, self.hard_share, self.freedoom_share, self.tracker_cfg, self.complex_share, self.practice, self.combat), daemon=True)
+        p = self.ctx.Process(target=worker_main, args=(child, i, self.per, self.difficulty, self.weights, seed, self.map_dir, self.reward, self.hard_share, self.freedoom_share, self.tracker_cfg, self.practice, self.combat), daemon=True)
         p.start()
         child.close()
         self.remotes[i], self.procs[i] = parent, p
@@ -466,7 +494,7 @@ def main(argv=None) -> None:
     p.add_argument("--freedoom-share", type=float, default=0.0, help="share of practice episodes on real Freedoom 2 levels MAP01-MAP20 (logged as tier5)")
     p.add_argument("--freedoom-maps", default="", help="comma list of real maps practice may use (MAP01.. from Freedoom 2, E1M1.. from Freedoom 1); empty = all practice maps")
     p.add_argument("--mechanics-share", type=float, default=0.0, help="share of tier 2-4 practice levels with lifts, remote switches and gates, and teleporters")
-    p.add_argument("--tier4-ammo", type=int, default=0, help="extra ammo pickups added to every tier-4 practice level (test levels unchanged)")
+    p.add_argument("--gauntlet-ammo", type=int, default=0, help="extra ammo pickups added to every tier 5-7 practice level (test levels unchanged)")
     p.add_argument("--weapon-mask", action="store_true", help="allow the next-weapon press only with the fist out and ammo in stock (action mask from vitals)")
     p.add_argument("--explore-first", action="store_true", help="curriculum: no enemies until a tier's layout is at full size with --explore-raise-at exits, then raise its combat level step by step")
     p.add_argument("--explore-raise-at", type=float, default=0.8, help="explore-first: raise a tier's layout difficulty (no enemies) when its exit rate passes this")
@@ -480,7 +508,6 @@ def main(argv=None) -> None:
     p.add_argument("--real-skill-p", type=float, nargs=3, default=None, help="chance of skill 1, 2 and 3 on real maps in practice (default 0.1 0.2 0.7)")
     p.add_argument("--aim-mask", action="store_true", help="fire only when an enemy is near the crosshair (needs --fire-mask)")
     p.add_argument("--use-release", action="store_true", help="long USE cooldown only after pressing at a door; elsewhere just one decision to release (needed for exit switches)")
-    p.add_argument("--complex-share", type=float, default=0.0, help="share of tier-4 practice levels built as the complex variant (logged as tier6 / t4c); live-adjustable via complex_share in tier_weights.json")
     p.add_argument("--pool-share", type=float, default=0.0, help="share of practice episodes on curated pool maps (doomai.pool, train split; logged as tiers 11-14, i.e. pool_t1..pool_t4); 0 = off")
     p.add_argument("--pool-tiers", type=int, nargs="+", default=None, help="only pool maps labelled with these tiers (default all)")
     p.add_argument("--pool-exit-hint", type=float, default=0.05, help="exit-hint shaping on pool maps: reward per 64 units closer to the exit")
@@ -532,7 +559,6 @@ def main(argv=None) -> None:
     update, total_steps = 0, 0
     difficulty = mp.Array("d", [args.start_difficulty] * TIER_COUNT, lock=False)
     weights = mp.Array("d", [0.0] * TIER_COUNT, lock=False)
-    complex_share = mp.Array("d", [args.complex_share], lock=False)
     # Explore-first: per-tier combat level (0 = no enemies, 1 = normal); None keeps normal enemies everywhere.
     combat = mp.Array("d", [0.0] * TIER_COUNT, lock=False) if args.explore_first else None
     tw = args.tier_weights or [1.0] * len(args.tiers)
@@ -546,13 +572,17 @@ def main(argv=None) -> None:
         for group in opt.param_groups:
             group["lr"] = args.lr  # a resumed run uses the --lr given now, not the one saved
         update, total_steps = ck["update"], ck["steps"]
-        for i, d in enumerate(ck["difficulty"]):
+        for i, d in enumerate(widen_tiers(ck["difficulty"])):
             difficulty[i] = d
         if combat is not None:
-            for i, c in enumerate(ck.get("combat") or [0.0] * TIER_COUNT):
+            # New tiers start with no enemies and ramp up like the others.
+            for i, c in enumerate(widen_tiers(ck.get("combat"), 0.0) or [0.0] * TIER_COUNT):
                 combat[i] = c
         ret_norm.mean, ret_norm.var, ret_norm.count = ck["ret_norm"]
         print(f"resumed {args.resume} at update {update}, {total_steps} steps", flush=True)
+        if len(ck["difficulty"]) == OLD_TIER_COUNT:
+            print(f"  checkpoint from before the 7-tier split: its tier 4 is now tier 5; layout {list(difficulty[:])}"
+                  + ("" if combat is None else f", combat {list(combat[:])}"), flush=True)
     elif args.init:
         state = torch.load(args.init, map_location=device, weights_only=False)
         missing, unexpected = net.load_state_dict(state["model"] if "model" in state else state, strict=False)
@@ -562,7 +592,7 @@ def main(argv=None) -> None:
         if isinstance(state, dict) and "optimizer" in state:
             carry_over(net, opt, state, set(missing))
             ret_norm.mean, ret_norm.var, ret_norm.count = state["ret_norm"]
-            for i, d in enumerate(state.get("difficulty", [])):
+            for i, d in enumerate(widen_tiers(state.get("difficulty")) or []):
                 difficulty[i] = d
             print("  kept the checkpoint's Adam moments, return scale and difficulty", flush=True)
     if combat is not None and args.start_combat is not None:
@@ -576,8 +606,8 @@ def main(argv=None) -> None:
         stale.unlink(missing_ok=True)
     workers = Workers(args.workers, args.envs_per_worker, difficulty, weights, args.seed * 1000, map_dir,
                       reward={"subgoal": args.subgoal, "exit_hint": args.exit_hint}, hard_share=args.hard_share, freedoom_share=args.freedoom_share,
-                      tracker_cfg=config, complex_share=complex_share,
-                      practice={"mechanics_share": args.mechanics_share, "tier4_ammo": args.tier4_ammo,
+                      tracker_cfg=config,
+                      practice={"mechanics_share": args.mechanics_share, "gauntlet_ammo": args.gauntlet_ammo,
                                 "packs": args.packs, "real_skill_p": args.real_skill_p, "near_exit": args.near_exit,
                                 "freedoom_maps": [m.strip().upper() for m in args.freedoom_maps.split(",") if m.strip()],
                                 **({"pool_share": args.pool_share, "pool_tiers": args.pool_tiers, "pool_exit_hint": args.pool_exit_hint,
@@ -617,11 +647,11 @@ def main(argv=None) -> None:
             mix_seen = mix_file.stat().st_mtime
             try:
                 mix = json.loads(mix_file.read_text())
+                if len(mix["weights"]) != TIER_COUNT:
+                    raise ValueError(f"weights needs {TIER_COUNT} numbers, one per tier, got {len(mix['weights'])}")
                 for t, w in zip(range(1, TIER_COUNT + 1), mix["weights"]):
                     weights[t - 1] = float(w)
-                if "complex_share" in mix:
-                    complex_share[0] = float(mix["complex_share"])
-                print(f"update {update}: practice mix now {list(weights[:])}, complex tier 4 share {complex_share[0]} ({mix.get('reason', '')})", flush=True)
+                print(f"update {update}: practice mix now {list(weights[:])} ({mix.get('reason', '')})", flush=True)
             except (json.JSONDecodeError, KeyError, OSError, ValueError) as e:
                 print(f"update {update}: ignored tier_weights.json ({e})", flush=True)
         if (run_dir / "STOP").exists():
@@ -802,7 +832,7 @@ def main(argv=None) -> None:
                     "action_share": {n: np.bincount(choice_np[:, i], minlength=k).tolist() for i, (n, k) in enumerate(HEADS)},
                     "grad_norm": diag_grads, "weight_norm": group_norms(net),
                     "branch_scale": branch_scale(net, *diag_batch),
-                    "difficulty": list(difficulty[:]), "combat": None if combat is None else list(combat[:]), "tier_weights": list(weights[:]), "complex_share": complex_share[0],
+                    "difficulty": list(difficulty[:]), "combat": None if combat is None else list(combat[:]), "tier_weights": list(weights[:]),
                     "tiers": {str(t): tier_summary(list(tier_hist[t])) for t in tier_hist if tier_hist[t]},
                 }
                 for n, c in diag["action_share"].items():
@@ -878,15 +908,7 @@ def main(argv=None) -> None:
                 w.add_scalar(f"reward_terms/{key}", float(np.mean([s["terms"].get(key, 0.0) for s in recent])), update)
 
         if update % 5 == 0 or update == 1:
-            line = " ".join(
-                (f"t{t}:exit={np.mean([s['exit'] for s in tier_hist[t]]):.2f}/d={difficulty[t-1]:.1f}" + (f"/c={combat[t-1]:.1f}" if combat is not None else "") if t <= TIER_COUNT
-                 else f"freedoom:exit={np.mean([s['exit'] for s in tier_hist[t]]):.2f}/areas={np.mean([s['sectors'] for s in tier_hist[t]]):.0f}" if t == TIER_COUNT + 1
-                 else f"t4c:exit={np.mean([s['exit'] for s in tier_hist[t]]):.2f}/keys={np.mean([s['keys'] for s in tier_hist[t]]):.1f}/dead={np.mean([s['dead'] for s in tier_hist[t]]):.2f}" if t == TIER_COUNT + 2
-                 else f"packs:exit={np.mean([s['exit'] for s in tier_hist[t]]):.2f}/areas={np.mean([s['sectors'] for s in tier_hist[t]]):.0f}/dead={np.mean([s['dead'] for s in tier_hist[t]]):.2f}" if t == TIER_COUNT + 3
-                 else f"near:exit={np.mean([s['exit'] for s in tier_hist[t]]):.2f}/dead={np.mean([s['dead'] for s in tier_hist[t]]):.2f}" if t == TIER_COUNT + 4
-                 else f"pool{t - POOL_TIER_BASE}:exit={np.mean([s['exit'] for s in tier_hist[t]]):.2f}/dead={np.mean([s['dead'] for s in tier_hist[t]]):.2f}")
-                for t in list(args.tiers) + [TIER_COUNT + 1, TIER_COUNT + 2, TIER_COUNT + 3, TIER_COUNT + 4] + STAT_TIERS[TIER_COUNT + 4:] if tier_hist[t]
-            )
+            line = " ".join(status_part(t, tier_hist[t], difficulty, combat) for t in STAT_TIERS if tier_hist[t])
             print(
                 f"[{elapsed/60:6.1f} min] update {update} steps {total_steps} {sps:5.0f}/s "
                 f"kl {np.mean(stats['kl']):.4f} clip {np.mean(stats['clipfrac']):.2f} ent {np.mean(stats['ent']):.2f} ev {ev:.2f} | {line}",

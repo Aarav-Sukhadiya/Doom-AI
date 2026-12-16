@@ -9,7 +9,7 @@
   color-scheme: light;
   --surface-0: #f4f4f2; --surface-1: #ffffff; --border: #e2e2de;
   --text-primary: #191919; --text-secondary: #666666; --grid: #ececea; --axis: #c2c2c2;
-  --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600; --s5: #ee7fac; --s6: #008a17; --s7: #6a4ce2;
+  --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600; --s5: #ee7fac; --s6: #008a17; --s7: #6a4ce2; --s8: #8a5a44; --s9: #6b7a8f; --s10: #0fa3b8;
   --band: rgba(0, 138, 23, 0.10); --good: #0aac23; --warn: #fbb315; --bad: #dc3c3d;
   --ok-text: #006c10; --low-text: #8a5a00; --bad-text: #b3261e;
 }
@@ -18,7 +18,7 @@
     color-scheme: dark;
     --surface-0: #111111; --surface-1: #191919; --border: #2c2c2c;
     --text-primary: #efefef; --text-secondary: #9c9c9c; --grid: #262626; --axis: #474747;
-    --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05; --s5: #e24d8b; --s6: #0aac23; --s7: #9887ef;
+    --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05; --s5: #e24d8b; --s6: #0aac23; --s7: #9887ef; --s8: #c08a6e; --s9: #9aa6b8; --s10: #2cc4d6;
     --band: rgba(10, 172, 35, 0.14); --good: #0aac23; --warn: #fbb315; --bad: #dc3c3d;
     --ok-text: #53c556; --low-text: #fbb315; --bad-text: #eb6263;
   }
@@ -27,7 +27,7 @@
   color-scheme: dark;
   --surface-0: #111111; --surface-1: #191919; --border: #2c2c2c;
   --text-primary: #efefef; --text-secondary: #9c9c9c; --grid: #262626; --axis: #474747;
-  --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05; --s5: #e24d8b; --s6: #0aac23; --s7: #9887ef;
+  --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05; --s5: #e24d8b; --s6: #0aac23; --s7: #9887ef; --s8: #c08a6e; --s9: #9aa6b8; --s10: #2cc4d6;
   --band: rgba(10, 172, 35, 0.14); --good: #0aac23; --warn: #fbb315; --bad: #dc3c3d;
   --ok-text: #53c556; --low-text: #fbb315; --bad-text: #eb6263;
 }
@@ -163,9 +163,11 @@ td.num, th.num { text-align: right; }
 <script>
 const SKILLS = [{k: "all", name: "All skills"}, {k: "3", name: "Skill 3 (official)"}, {k: "12", name: "Skills 1-2"}];
 const RANGES = [{k: "all", name: "Whole run"}, {k: "2000", name: "Last 2000"}];
+// Tier numbers: doomai/tiers.py. Tier 5 keeps old tier 4's colour and tier 7 the old complex tier's.
 const GEN = [{t: "1", name: "Tier 1", short: "T1", c: "--s1"}, {t: "2", name: "Tier 2", short: "T2", c: "--s2"}, {t: "3", name: "Tier 3", short: "T3", c: "--s3"},
-  {t: "4", name: "Tier 4", short: "T4", c: "--s4"}, {t: "6", name: "Tier 4 complex", short: "T4c", c: "--s5"}];
-const REAL = [{t: "5", name: "Freedoom", short: "Freedoom", c: "--s7"}, {t: "7", name: "Community", short: "Community", c: "--s6"}, {t: "8", name: "Started near exit", short: "Near exit", c: "--s3"}];
+  {t: "4", name: "Tier 4", short: "T4", c: "--s8"}, {t: "5", name: "Tier 5", short: "T5", c: "--s4"}, {t: "6", name: "Tier 6", short: "T6", c: "--s9"},
+  {t: "7", name: "Tier 7", short: "T7", c: "--s5"}];
+const REAL = [{t: "8", name: "Freedoom", short: "Freedoom", c: "--s7"}, {t: "9", name: "Community", short: "Community", c: "--s6"}, {t: "10", name: "Started near exit", short: "Near exit", c: "--s10"}];
 const ENDS = [{k: "exit", name: "Exit", c: "--good"}, {k: "dead", name: "Died", c: "--bad"}, {k: "timeout", name: "Out of time", c: "--warn"}];
 const HEADS = [{k: "move", name: "Move", c: "--s1"}, {k: "strafe", name: "Strafe", c: "--s2"}, {k: "turn", name: "Turn", c: "--s3"},
   {k: "attack", name: "Fire", c: "--s4"}, {k: "use", name: "Use", c: "--s5"}];
@@ -320,13 +322,13 @@ function render(p) {
   const recentKl = mean((p.training || []).slice(-20).map(r => r.kl));
   const klClass = recentKl == null ? "" : recentKl < 0.005 ? "low" : recentKl > 0.03 ? "high" : "ok";
   const klWord = recentKl == null ? "" : recentKl < 0.005 ? "too small: barely learning" : recentKl > 0.03 ? "too large: unstable" : "in the healthy band";
-  const t4 = tiers["4"] || {}, t6 = tiers["6"] || {};
+  const t4 = tiers["4"] || {}, t5 = tiers["5"] || {}, t6 = tiers["6"] || {}, t7 = tiers["7"] || {};
   const tiles = [
     ["Spec score (quick)", lastSpec ? fmt(lastSpec.total, 1) : "n/a", lastSpec ? `u${lastSpec.update}; best ${fmt(bestSpec.total, 1)} at u${bestSpec.update}; ${specAll.length} tests` : "no quick test of this run yet"],
     ["Held-out real maps finished", lastSpec ? `${lastSpec.real_exits}/${lastSpec.real_maps}` : "n/a", lastSpec ? `u${lastSpec.update}, skill 3` : ""],
     [`Real maps: exit (practice)`, rl ? pct(rl.exit) : "n/a", rl ? `${skillName}, n ${rl.n} games` : "no real-map games yet"],
     [`Real maps: died (practice)`, rl ? pct(rl.dead) : "n/a", rl ? `${skillName}; rest out of time` : ""],
-    ["Tier 4 exit (practice)", pct(t4.exit), t4.games ? `n ${t4.games}; complex ${pct(t6.exit)} (n ${t6.games ?? 0})` : ""],
+    ["Tier 5 exit (practice)", pct(t5.exit), t5.games ? `n ${t5.games}; tier 4 ${pct(t4.exit)}, tier 6 ${pct(t6.exit)}, tier 7 ${pct(t7.exit)}` : ""],
     ["Forward moves", fwd ? pct(fwd[1]) : "n/a", fwd ? `of decisions; back ${pct(fwd[2])}, none ${pct(fwd[0])}` : ""],
     ["KL (last 20 lines)", recentKl == null ? "n/a" : recentKl.toFixed(4), `<span class="status ${klClass}">${klWord}</span>`],
   ];
@@ -381,7 +383,7 @@ function render(p) {
     lineChart(document.getElementById("c-spec"), sx, [{name: "Spec score", c: "--s1", ys: spec.map(r => r.total)}],
       {dots: true, label: "Spec test score", yfmt: v => fmt(v, 1), xname: sname});
     const ST = [{k: "tier1", name: "Tier 1", short: "T1", c: "--s1"}, {k: "tier2", name: "Tier 2", short: "T2", c: "--s2"}, {k: "tier3", name: "Tier 3", short: "T3", c: "--s3"},
-      {k: "tier4", name: "Tier 4", short: "T4", c: "--s4"}, {k: "freedoom", name: "Freedoom", short: "Freedoom", c: "--s7"}, {k: "packs", name: "Community", short: "Community", c: "--s6"}];
+      {k: "tier5", name: "Tier 5 (official tier 4)", short: "T5", c: "--s4"}, {k: "freedoom", name: "Freedoom", short: "Freedoom", c: "--s7"}, {k: "packs", name: "Community", short: "Community", c: "--s6"}];
     legend("lg-spec-tier", ST);
     lineChart(document.getElementById("c-spec-tier"), sx, ST.map(t => ({...t, ys: spec.map(r => r[`${t.k}_pts`]), ns: spec.map(r => r[`${t.k}_maps`])})),
       {dots: true, y0: 0, label: "Spec points per tier", yfmt: v => fmt(v, 0), xname: sname, endLabels: true});

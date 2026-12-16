@@ -87,17 +87,19 @@ branch (`submission/weights/config.json`). Inference takes about 2 ms per decisi
   of discounted returns. Workers (`worker.py`) import no PyTorch so they stay small; `train.py` is the launcher.
   The learning rate was 2e-4, then 1e-4 and 5e-5 for the last hours (a resumed run uses the `--lr` given).
 - **Levels** (`maps/`): `grid.py` compiles ASCII layouts into UDMF maps with doors, coloured locked doors, keys,
-  enemies, items, weapons and both exit kinds. `generate.py` makes tiers 1 to 4 at a difficulty from 0 to 1,
+  enemies, items, weapons and both exit kinds. `generate.py` makes tiers 1 to 7 at a difficulty from 0 to 1 (1 combat, 2 rooms, 3 one keycard, 4 two
+  keycards in either order, 5 the gauntlet with nested locks, 6 a bigger gauntlet, 7 the complex gauntlet; tiers
+  1, 2, 3 and 5 stand in for the official categories, see `tiers.py`),
   checks every level is solvable with a key-aware search, and splits seeds 80/10/10 into training, validation and
   locked test levels. The agent also practises on Freedoom 2 MAP01-28 and Freedoom 1 E1M1-E4M9 (not the E2M8 and E3M8 boss maps, which have no exit line) (15 to 18% of games,
   sometimes at easier skill); Freedoom 2 MAP29, MAP30 and MAP32 are only used for testing (MAP21-28 joined
   practice in main21; MAP31 starts the player in a cage).
-- **Real-map mechanics** (practice only, `--mechanics-share`): tier 2-4 levels can get a raised room reached by a
+- **Real-map mechanics** (practice only, `--mechanics-share`): tier 2-6 levels can get a raised room reached by a
   lift, a gate on the route that only a remote switch elsewhere opens, and an exit room reachable only through a
   teleporter, the things Freedoom maps are full of. The spec test reports these levels as their own row.
 - **Curriculum**: per-tier difficulty rises by 0.1 when the recent exit rate passes 0.45 and falls by 0.05 below
   0.15; 35% of games are forced to full difficulty. `focus.py` shifts the tier mix from spec-test results (the
-  submitted agent was trained with weights 1.25 / 1 / 1 / 1.25 for tiers 1 to 4).
+  submitted agent was trained with weights 1.25 / 1 / 1 / 1.25 for tiers 1 to 4, before the split into 7 tiers).
 - **Rewards** (`envs/shaped.py`, training only):
 
 | Event | Reward |
@@ -138,7 +140,7 @@ Privileged game state (position, door locks, sector heights) is used only to com
 ## 7. Results of the submitted agent
 
 On held-out levels (validation, 25 and 100 locked test levels per tier): tier 1 exits 50-55% with 12-25% deaths,
-tier 2 68-80%, tier 3 72-84%, tier 4 32-36% with about half dying, `two_rooms.wad` every time. Real Freedoom maps
+tier 2 68-80%, tier 3 72-84%, tier 4 (today's tier 5) 32-36% with about half dying, `two_rooms.wad` every time. Real Freedoom maps
 are not yet finished. About 115 million training decisions in total; the last run (main20) trained about 44 million.
 
 ## 8. Decisions and lessons

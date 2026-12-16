@@ -34,7 +34,7 @@ here; the network code it shares with training lives in `submission/` and traini
 ```bash
 uv sync --group train
 PYTHONPATH=training uv run python -m doomai.train --run myrun --slots --crumbs --map --weapon --space \
-    --fire-mask --entity-range 4 --tiers 1 2 3 4 --tier-weights 1.25 1 1 1.25 --freedoom-share 0.15 \
+    --fire-mask --entity-range 4 --tiers 1 2 3 4 5 6 7 --tier-weights 1.25 1 1 1 1.25 0.5 0.25 --freedoom-share 0.15 \
     --hard-share 0.35 --subgoal 0.05 --hours 6
 PYTHONPATH=training uv run python -m doomai.autoship --run myrun --shipped-score 11.4
 PYTHONPATH=training uv run python -m doomai.spec_test --weights runs/myrun/model_u400.pt
@@ -45,7 +45,7 @@ uv run pytest training/tests
 Large real maps (see ARCHITECTURE.md section 3): `--coarse-map --memo --clock --ent-vel --teleport` add inputs
 (start from an older run with `--init`, which accepts the new branches as missing); `--exit-hint 0.25` pays for
 walking toward the exit through the keys it needs; `--near-exit 0.4` starts that share of real-map games near the
-exit (tier 8). Every real map gets a tick cap sized to its walk from the start to the exit through the keys
+exit (tier 10). Every real map gets a tick cap sized to its walk from the start to the exit through the keys
 (`ExitHint.ticks`: 2100 + 4 x walking time, 4200-21000; near-exit starts from their own distance; 8400 when no
 route is known), in practice, validation, the spec test and the watch tools alike. There is no fixed real-map cap.
 
@@ -55,8 +55,8 @@ repository. `PYTHONPATH=training uv run python -m doomai.fetch_wads` downloads t
 
 Practice on the curated pool (off by default) adds `--pool-share 0.15` to the training command: that share of
 practice episodes plays the pool's train split, each map with its own tick cap and the `exit_hint` reward
-(`--pool-exit-hint`, default 0.05; `--pool-tiers` limits the tiers). Pool maps are logged as `pool_t1`..`pool_t4`,
-apart from tiers 1-4. `--eval-pool 40` makes the background validation also play 40 maps of the pool's val split
+(`--pool-exit-hint`, default 0.05; `--pool-tiers` limits the tiers). Pool maps are logged as `pool_t1`..`pool_t4`
+(the official category each was labelled with), apart from the generated tiers 1-7. `--eval-pool 40` makes the background validation also play 40 maps of the pool's val split
 (`python -m doomai.evaluate --weights W --pool 40` does the same by hand, weight 0 in the score). The WADs are
 rebuilt with `python -m doomai.pool.obsidian` (Obsidian built in `~/Tools/obsidian`) and the community packs in
 `DOOM_WADS`; then `python -m doomai.pool.measure` and `python -m doomai.pool.select` redo the selection.

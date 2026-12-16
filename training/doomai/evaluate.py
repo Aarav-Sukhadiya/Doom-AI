@@ -20,10 +20,15 @@ os.environ.setdefault("OMP_NUM_THREADS", "1")
 
 import numpy as np
 
+from doomai.tiers import FREEDOOM  # noqa: E402  (Freedoom 2 maps: reported separately, weight 0 in the score)
+from doomai.tiers import POOL_BASE as POOL_TIER_BASE  # noqa: E402  (pool maps, tiers 11-14: reported, weight 0)
+
 REPO = Path(__file__).resolve().parents[2]
-TIERS = (1, 2, 3, 4)
-POOL_TIER_BASE = 10  # pool maps (doomai.pool) are tiers 11-14: reported separately, weight 0 in the score
-TIER_WEIGHT = {0: 1.0, 1: 1.0, 2: 2.0, 3: 3.0, 4: 4.0, 9: 0.0, 11: 0.0, 12: 0.0, 13: 0.0, 14: 0.0}
+TIERS = (1, 2, 3, 4, 5, 6, 7)
+
+# The score weighs the official categories 1:2:3:4 (tiers 1, 2, 3 and 5 stand in for them, see
+# doomai.tiers.OFFICIAL_TIERS) plus two_rooms (0); the in-between tiers 4 and 6 and tier 7 are reported, weight 0.
+TIER_WEIGHT = {0: 1.0, 1: 1.0, 2: 2.0, 3: 3.0, 4: 0.0, 5: 4.0, 6: 0.0, 7: 0.0, FREEDOOM: 0.0, 11: 0.0, 12: 0.0, 13: 0.0, 14: 0.0}
 
 
 def episode_score(r: dict) -> float:
@@ -78,12 +83,12 @@ def _run(job):
     agent = _load_agent(weights, greedy)
     with tempfile.TemporaryDirectory() as tmp:
         if wad:
-            path, ticks = wad, (pool_ticks or 2100)  # two_rooms.wad: its official cap; pool maps carry theirs; real maps (tier 9) get theirs below
+            path, ticks = wad, (pool_ticks or 2100)  # two_rooms.wad: its official cap; pool maps carry theirs; real maps (Freedoom) get theirs below
         else:
             level = generate(tier, seed, difficulty=1.0)
             path = str(write_grid_wad(level.grid, Path(tmp) / "m.wad", player_angle=level.player_angle))
             ticks = level.episode_ticks
-        env = ShapedDoomEnv(path, map_name, episode_ticks=ticks, auto_ticks=tier == 9)  # real maps: cap sized to the map
+        env = ShapedDoomEnv(path, map_name, episode_ticks=ticks, auto_ticks=tier == FREEDOOM)  # real maps: cap sized to the map
         obs, _ = env.reset(seed=seed)
         agent.reset()
         while True:
@@ -112,20 +117,20 @@ def pool_jobs(weights: str, greedy: bool, count: int, split: str = "val", manife
 
 
 def evaluate(weights: str, split: str = "val", per_tier: int = 20, tiers=TIERS, greedy: bool = False, procs: int = 12, freedoom: int = 0, freedoom_maps=None, pool: int = 0, pool_manifest=None):
-    from doomai.maps.generate import seeds_for
+    from doomai.maps.generate import EVAL_SEED_START, seeds_for
 
-    jobs = [(t, s, weights, greedy, None) for t in tiers for s in seeds_for(split, per_tier, start=10_000 * t)]
+    jobs = [(t, s, weights, greedy, None) for t in tiers for s in seeds_for(split, per_tier, start=EVAL_SEED_START[t])]
     jobs.append((0, 0, weights, greedy, str(REPO / "maps" / "two_rooms.wad")))
     if freedoom:
         import vizdoom
 
         iwad = str(Path(vizdoom.__file__).parent / "freedoom2.wad")
-        jobs += [(9, k, weights, greedy, iwad, f"MAP{k:02d}") for k in range(1, freedoom + 1)]
+        jobs += [(FREEDOOM, k, weights, greedy, iwad, f"MAP{k:02d}") for k in range(1, freedoom + 1)]
     if freedoom_maps:
         import vizdoom
 
         iwad = str(Path(vizdoom.__file__).parent / "freedoom2.wad")
-        jobs += [(9, k, weights, greedy, iwad, f"MAP{k:02d}") for k in range(freedoom_maps[0], freedoom_maps[1] + 1) if k != 31]
+        jobs += [(FREEDOOM, k, weights, greedy, iwad, f"MAP{k:02d}") for k in range(freedoom_maps[0], freedoom_maps[1] + 1) if k != 31]
     if pool:
         # The pool's held-out split is kept for a final check; validation plays its "val" split.
         jobs += pool_jobs(weights, greedy, pool, "heldout" if split == "test" else "val", pool_manifest)
@@ -133,10 +138,10 @@ def evaluate(weights: str, split: str = "val", per_tier: int = 20, tiers=TIERS, 
         results = workers.map(_run, jobs, chunksize=1)
     summary = {}
     weighted = sum(TIER_WEIGHT[r["tier"]] * episode_score(r) for r in results)
-    summary["score"] = round(weighted / sum(TIER_WEIGHT[r["tier"]] for r in results), 3)
+    summary["score"] = round(weighted / max(1e-9, sum(TIER_WEIGHT[r["tier"]] for r in results)), 3)
     for t in sorted({r["tier"] for r in results}):
         rs = [r for r in results if r["tier"] == t]
-        name = "freedoom2" if t == 9 else f"pool_t{t - POOL_TIER_BASE}" if t > POOL_TIER_BASE else f"tier{t}" if t else "two_rooms"
+        name = "freedoom2" if t == FREEDOOM else f"pool_t{t - POOL_TIER_BASE}" if t > POOL_TIER_BASE else f"tier{t}" if t else "two_rooms"
         summary[name] = {
             k: round(float(np.mean([r[k] for r in rs])), 3) for k in ("exit", "dead", "kills", "sectors", "keys", "doors_opened", "steps")
         } | {"n": len(rs)}

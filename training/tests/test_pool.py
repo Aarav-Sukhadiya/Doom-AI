@@ -156,7 +156,7 @@ def test_worker_plays_pool_map(tmp_path):
     forward = np.array([1, 0, 0, 0, 0, 0, 0, 0, 0], np.int8)
     remote = FakeRemote(60, forward)
     practice = {"pool_share": 1.0, "pool_manifest": str(path), "pool_exit_hint": 0.05}
-    worker_main(remote, 0, 1, [0.0] * 4, [1, 0, 0, 0], 7, str(tmp_path / "maps"), None, 0.0, 0.0, practice=practice)
+    worker_main(remote, 0, 1, [0.0] * 7, [1, 0, 0, 0, 0, 0, 0], 7, str(tmp_path / "maps"), None, 0.0, 0.0, practice=practice)
     stats = [out[0][3] for out in remote.sent[1:] if out[0][3] is not None]
     assert stats, "the pool episode never finished"
     assert stats[0]["tier"] == POOL_TIER_BASE + 2 and stats[0]["pool_id"] == "tiny"
@@ -168,7 +168,7 @@ def test_worker_default_has_no_pool(tmp_path):
     from doomai.worker import worker_main
 
     remote = FakeRemote(3, np.zeros(9, np.int8))
-    worker_main(remote, 0, 1, [0.0] * 4, [1, 0, 0, 0], 7, str(tmp_path / "maps"), None, 0.0, 0.0)
+    worker_main(remote, 0, 1, [0.0] * 7, [1, 0, 0, 0, 0, 0, 0], 7, str(tmp_path / "maps"), None, 0.0, 0.0)
     assert len(remote.sent) == 4
 
 
@@ -184,7 +184,7 @@ def test_worker_plays_real_pool_map(tmp_path):
     first["ticks"] = 120
     one.write_text(json.dumps({"candidates": [first]}))
     remote = FakeRemote(40, np.array([1, 0, 0, 0, 0, 1, 1, 0, 0], np.int8))
-    worker_main(remote, 0, 1, [0.0] * 4, [1, 0, 0, 0], 7, str(tmp_path / "maps"), None, 0.0, 0.0, practice={"pool_share": 1.0, "pool_manifest": str(one)})
+    worker_main(remote, 0, 1, [0.0] * 7, [1, 0, 0, 0, 0, 0, 0], 7, str(tmp_path / "maps"), None, 0.0, 0.0, practice={"pool_share": 1.0, "pool_manifest": str(one)})
     stats = [out[0][3] for out in remote.sent[1:] if out[0][3] is not None]
     assert stats and stats[0]["tier"] == POOL_TIER_BASE + first["tier"]
     assert "exit_hint" in stats[0]["terms"]  # Obsidian maps are Doom-format: the exit-hint shaping is on

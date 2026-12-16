@@ -1,4 +1,6 @@
+import hashlib
 import re
+from collections import deque
 
 import pytest
 
@@ -18,7 +20,7 @@ def test_levels_are_solvable_and_shaped_by_tier(tier):
         lines = level.grid.splitlines()
         assert solve(lines) is not None
         assert sum(ch == "P" for ch in level.grid) == 1
-        assert len(level.locks) == {1: 0, 2: 0, 3: 1, 4: 2}[tier]
+        assert len(level.locks) in {1: (0,), 2: (0,), 3: (1,), 4: (2,), 5: (2,), 6: (2, 3), 7: (2, 3)}[tier]
         assert 2100 <= level.episode_ticks <= 10500
 
 
@@ -57,22 +59,21 @@ def test_scripted_walker_reaches_exit_in_engine(tier, tmp_path):
     assert result["exit_reached"]
 
 
-def test_complex_tier4_is_bigger_and_solvable():
-    plain = [generate(4, s, 1.0) for s in range(40)]
-    rich = [generate(4, s, 1.0, complex=True) for s in range(40)]
+def test_tier7_is_bigger_and_solvable():
+    plain = [generate(5, s, 1.0) for s in range(40)]
+    rich = [generate(7, s, 1.0) for s in range(40)]
     for level in rich:
-        assert level.complex and solve(level.grid.splitlines()) is not None
+        assert solve(level.grid.splitlines()) is not None
         assert len(level.locks) in (2, 3) and 6300 <= level.episode_ticks <= 10500
     assert any(len(level.locks) == 3 for level in rich)
     assert sum(lv.grid.count("D") for lv in rich) > 2 * sum(lv.grid.count("D") for lv in plain)
-    assert generate(4, 7, 1.0).grid != generate(4, 7, 1.0, complex=True).grid
     with pytest.raises(ValueError):
-        generate(3, 1, complex=True)
+        generate(8, 1)
 
 
 @pytest.mark.parametrize("seed", [3, 11, 29])
-def test_complex_tier4_loads_and_walker_reaches_exit(seed, tmp_path):
-    level = generate(4, seed, difficulty=1.0, complex=True)
+def test_tier7_loads_and_walker_reaches_exit(seed, tmp_path):
+    level = generate(7, seed, difficulty=1.0)
     path = write_grid_wad(level.grid, tmp_path / "c.wad", player_angle=level.player_angle)
     info = load_mapinfo(path, "MAP01")
     assert sorted(v for v in info.door_sectors.values() if v) == sorted(LOCK[c] for c in level.locks)
@@ -83,6 +84,51 @@ def test_complex_tier4_loads_and_walker_reaches_exit(seed, tmp_path):
     result = walk(env, lines, solve_path(lines))
     env.close()
     assert result["exit_reached"]
+
+
+def test_tiers_5_and_7_build_the_levels_old_tier_4_and_complex_tier_4_built():
+    """Results recorded before the 7-tier split stay comparable: same seeds, same levels (hashes from the old code)."""
+    def fingerprint(tier):
+        h = hashlib.sha1()
+        for seed in range(20):
+            h.update(generate(tier, seed, 1.0).grid.encode())
+        return h.hexdigest()
+
+    assert fingerprint(5) == "9ff9bfc75450308ab6330f8326368250a874e0d5"
+    assert fingerprint(7) == "820e540de137f35ad8e90c556687f9d8e671cf0a"
+
+
+def _keys_reachable_without_locks(grid: str) -> set[str]:
+    lines = grid.splitlines()
+    start = next((r, c) for r, line in enumerate(lines) for c, ch in enumerate(line) if ch == "P")
+    seen, queue = {start}, deque([start])
+    while queue:
+        r, c = queue.popleft()
+        for n in ((r + 1, c), (r - 1, c), (r, c + 1), (r, c - 1)):
+            if n not in seen and lines[n[0]][n[1]] not in "#XSRBY":
+                seen.add(n)
+                queue.append(n)
+    return {lines[r][c] for r, c in seen if lines[r][c] in "rby"}
+
+
+def test_tier4_keys_come_in_either_order_and_tier5_keys_are_nested():
+    for seed in range(30):
+        assert len(_keys_reachable_without_locks(generate(4, seed, 1.0).grid)) == 2  # both keys before any lock
+        assert len(_keys_reachable_without_locks(generate(5, seed, 1.0).grid)) == 1  # the second key is behind the first lock
+
+
+def test_tiers_step_up_from_3_to_7():
+    def mean(tier, fn):
+        return sum(fn(generate(tier, s, 1.0)) for s in range(60)) / 60
+
+    route = [mean(t, lambda lv: lv.shortest_steps) for t in (3, 4, 5, 6, 7)]
+    enemies = [mean(t, lambda lv: sum(lv.grid.count(c) for c in "zsidckl")) for t in (3, 4, 5, 6, 7)]
+    ticks = [mean(t, lambda lv: lv.episode_ticks) for t in (3, 4, 5, 6, 7)]
+    assert route == sorted(route) and len(set(route)) == 5
+    assert enemies == sorted(enemies) and len(set(enemies)) == 5
+    assert ticks == sorted(ticks)
+    assert all(sum(generate(4, s, 1.0).grid.count(c) for c in "ckl") <= 1 for s in range(60))  # at most one hard enemy
+    assert mean(6, lambda lv: len(lv.locks) == 3) < mean(7, lambda lv: len(lv.locks) == 3)
 
 
 def _with_mechanic(name, tiers=(2, 3, 4)):

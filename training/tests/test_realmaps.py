@@ -36,7 +36,7 @@ def test_spec_test_sizes_real_map_caps_to_the_map(setups):
     from doomai import spec_test
     from doomai.realmaps import test_maps
 
-    jobs = [(9, 0, WEIGHTS, "MAP29"), (1, 10_005, WEIGHTS, None), (spec_test.COMPLEX, 40_001, WEIGHTS, None)]
+    jobs = [(spec_test.FREEDOOM, 0, WEIGHTS, "MAP29"), (1, 10_005, WEIGHTS, None), (7, 40_001, WEIGHTS, None)]
     packs = test_maps(1)
     if packs:
         jobs.append((spec_test.PACKS, 0, WEIGHTS, f"{packs[0]['wad']}|{packs[0]['map']}"))
@@ -48,15 +48,15 @@ def test_spec_test_sizes_real_map_caps_to_the_map(setups):
     real = [s for s in setups if s["wad"] != "m.wad"]
     generated = [s for s in setups if s["wad"] == "m.wad"]
     assert len(real) == len(jobs) - 2 and all(s["auto"] for s in real)
-    # Generated levels keep the cap their generator gives them (the complex tier 4 variant gets a longer one).
-    expected = [generate(1, 10_005, difficulty=1.0).episode_ticks, generate(4, 40_001, difficulty=1.0, complex=True).episode_ticks]
+    # Generated levels keep the cap their generator gives them (tier 7, the complex gauntlet, gets a longer one).
+    expected = [generate(1, 10_005, difficulty=1.0).episode_ticks, generate(7, 40_001, difficulty=1.0).episode_ticks]
     assert [s["ticks"] for s in generated] == expected and not any(s["auto"] for s in generated)
 
 
 def test_validation_sizes_real_map_caps_to_the_map(setups):
     from doomai import evaluate
 
-    for job in [(9, 29, WEIGHTS, False, FREEDOOM2, "MAP29"), (0, 0, WEIGHTS, False, str(REPO / "maps" / "two_rooms.wad"))]:
+    for job in [(evaluate.FREEDOOM, 29, WEIGHTS, False, FREEDOOM2, "MAP29"), (0, 0, WEIGHTS, False, str(REPO / "maps" / "two_rooms.wad"))]:
         with pytest.raises(Built):
             evaluate._run(job)
     freedoom, two_rooms = setups

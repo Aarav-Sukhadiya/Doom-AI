@@ -34,8 +34,8 @@ class FakeRemote:
 
 def run_worker(tmp_path, commands, envs=2, freedoom_share=0.0, practice=None):
     remote = FakeRemote(commands)
-    worker_main(remote, 0, envs, [0.0] * 4, [1.0, 0.0, 0.0, 0.0], 7, str(tmp_path), {"subgoal": 0.05, "exit_hint": 0.25},
-                0.0, freedoom_share, ALL_ON, None, practice or {})
+    worker_main(remote, 0, envs, [0.0] * 7, [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], 7, str(tmp_path), {"subgoal": 0.05, "exit_hint": 0.25},
+                0.0, freedoom_share, ALL_ON, practice or {})
     return remote.sent
 
 
