@@ -415,3 +415,33 @@ def test_near_exit_start_with_no_routed_spot_plays_from_the_normal_start(monkeyp
         warped += env._warped
     assert warped  # some resets did collect keys before giving up
     env.close()
+
+
+def test_a_key_seen_right_after_a_teleport_is_remembered():
+    """A teleport clears what is stored by position, but not the keys held: otherwise the same observe() takes
+    the unchanged key count for a pickup and forgets the nearest remembered key, the one just seen."""
+    from landmarks import ENT_KEY, KEY_VITALS, RAY_RANGE
+
+    def frame(key_visible: bool) -> dict:
+        obs = S.observation_space().sample()
+        obs["vitals"][:] = 0.0
+        obs["vitals"][KEY_VITALS.start] = 1.0  # one key held all along
+        obs["rays"]["distance"][:] = 1.0
+        obs["rays"]["hit_type"][:] = 0
+        ents = obs["visible_entities"]
+        ents["mask"][:] = 0
+        if key_visible:
+            ents["mask"][0], ents["entity_type"][0] = 1, ENT_KEY
+            ents["features"][0, :3] = (128.0 / RAY_RANGE, 0.0, 1.0)  # 128 units straight ahead
+        return obs
+
+    tracker = LandmarkTracker(memo=True, teleport=True)
+    tracker.reset()
+    tracker.observe(frame(False), None)
+    assert tracker.keys_held == 1.0
+    tracker._teleported = lambda *a: True
+    tracker.observe(frame(True), np.zeros(9))
+    assert tracker.teleports == 1
+    assert tracker.memo_valid[MEMO_KIND == 0].sum() == 1
+    tracker.reset()
+    assert tracker.keys_held == 0.0 and not tracker.memo_valid.any()

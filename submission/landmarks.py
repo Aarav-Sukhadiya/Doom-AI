@@ -251,6 +251,7 @@ class LandmarkTracker:
         self.teleports = 0
         self.prev_rays = None
         self.prev_speed = None
+        self.keys_held = 0.0
         self._forget_places()
         self.valid[0] = True
 
@@ -263,7 +264,8 @@ class LandmarkTracker:
         self.memo_pos = np.zeros((NUM_MEMO, 2), np.float64)
         self.memo_valid = np.zeros(NUM_MEMO, bool)
         self.memo_age = np.zeros(NUM_MEMO, np.float64)
-        self.keys_held = 0.0
+        # Not keys_held: a teleport keeps the keys, and zeroing the count would make the next memo update take
+        # the keys still held for a pickup and forget the key just seen.
         self.visits: dict[tuple[int, int], int] = {}
         if getattr(self, "level_map", None) is not None:
             self.level_map.reset()
