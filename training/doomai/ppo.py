@@ -47,6 +47,7 @@ NEW_BRANCH_PREFIXES = ("slot_", "crumb_", "map_", "weapon.", "space_", "clock_",
 POOL_CATEGORIES = 4
 STAT_TIERS = list(range(1, NEAR_TIER + 1)) + [POOL_TIER_BASE + t for t in range(1, POOL_CATEGORIES + 1)]
 from doomai.tiers import OLD_TIER_COUNT  # noqa: E402  (checkpoints from before the 7-tier split: tiers 1-4)
+from doomai.maps.generate import MAX_EPISODE_TICKS  # noqa: E402
 
 
 def widen_tiers(values, fill_new: float | None = None):
@@ -196,6 +197,15 @@ def tier_scalars(summary: dict) -> dict:
     """The plain numbers of a tier_summary, for TensorBoard: not the reward terms (logged apart) nor the per-pack
     and per-skill breakdowns (nested dicts, kept for the status file and the dashboard)."""
     return {k: v for k, v in summary.items() if k != "terms" and not isinstance(v, dict)}
+
+
+def settled_games(games, since: float, now: float, longest: float, window: int = 100) -> list:
+    """The curriculum's sample for one tier: the latest `window` games (by start) that started at or after update
+    `since` and before `now - longest`. Every game started in that span has ended by `now`, so quick exits cannot
+    crowd out timeouts, which only end at the tick cap. Judging the first games to finish instead read tier 1 as
+    1.00 exits two updates after a resume while it sat at 0.86 (lstm2, update 335). Times are in updates."""
+    done = sorted((s for s in games if since <= s["start"] <= now - longest), key=lambda s: s["start"])
+    return done[-window:]
 
 
 def explore_first_step(hist, i: int, difficulty, combat, explore_raise_at: float, combat_raise_at: float,
@@ -682,6 +692,10 @@ def main(argv=None) -> None:
     boot_np = np.zeros((T, B), np.float32)  # gamma * V(last observation) where the tick cap cut an episode
 
     tier_hist = {t: deque(maxlen=100) for t in STAT_TIERS}
+    # Curriculum samples (start update, exit, combat) per generated tier; see settled_games.
+    curr_hist = {t: deque(maxlen=5000) for t in args.tiers}
+    curr_since = {t: float(update) for t in args.tiers}
+    longest = MAX_EPISODE_TICKS / 4 / T  # updates the longest generated game can last (4 tics per decision)
     recent = deque(maxlen=200)
     skipped, restarts_total = 0, 0
     start = time.time()
@@ -753,6 +767,9 @@ def main(argv=None) -> None:
                     st["return"] = ret_acc[lo + i] + rewards[i]
                     tier_hist[st["tier"]].append(st)
                     recent.append(st)
+                    if st["tier"] in curr_hist:  # ended after t + 1 of this rollout's T decisions
+                        curr_hist[st["tier"]].append({"start": update + (t + 1 - st["steps"]) / T, "exit": st["exit"],
+                                                      "combat": st.get("combat", 1.0)})
             ret_acc[lo:hi] = (ret_acc[lo:hi] + rewards) * (1.0 - dones)
             disc_ret[lo:hi] = disc_ret[lo:hi] * args.gamma + rewards
             ret_norm.update(disc_ret[lo:hi])
@@ -893,10 +910,13 @@ def main(argv=None) -> None:
             hist = tier_hist[tier]
             if combat is not None:
                 # Explore-first: grow the layout with no enemies at the strict bar, then add combat.
-                change = explore_first_step(hist, tier - 1, difficulty, combat, args.explore_raise_at,
+                games = settled_games(curr_hist[tier], curr_since[tier], update, longest)
+                change = explore_first_step(games, tier - 1, difficulty, combat, args.explore_raise_at,
                                             args.combat_raise_at, args.combat_step, args.combat_games)
                 if change:
                     hist.clear()
+                    curr_hist[tier].clear()
+                    curr_since[tier] = float(update)
                     print(f"update {update}: tier {tier} {change}", flush=True)
                 continue
             if len(hist) >= 30:

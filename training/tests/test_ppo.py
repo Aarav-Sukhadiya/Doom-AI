@@ -187,6 +187,34 @@ def test_layout_raise_unchanged_by_the_combat_filter():
     assert difficulty[0] == 0.4 and combat[0] == 0.0
 
 
+def test_curriculum_ignores_quick_exits_until_timeouts_could_have_ended():
+    """Right after a resume or a level change the first games to end are quick exits (tier 1 exits end at about a
+    third of the tick cap, timeouts at the cap), so judging the first finishers read 86% exits as 100%."""
+    from doomai.ppo import explore_first_step, settled_games
+
+    longest = 4.0
+    # 86% exit, games start every 0.02 updates from update 100; exits last 1 update, timeouts 4.
+    games = [{"start": 100 + k * 0.02, "exit": float(k % 50 >= 7), "combat": 0.0} for k in range(1000)]
+    end = lambda g: g["start"] + (1.0 if g["exit"] else 4.0)
+    ended_by = lambda now: sorted((g for g in games if end(g) <= now), key=end)
+    early = ended_by(103.5)  # what the old rule saw: the first finishers
+    assert len(early) >= 50 and sum(g["exit"] for g in early[:50]) / 50 == 1.0
+    assert settled_games(early, 100.0, 104.0, longest) == []  # nothing has had a full tick cap yet
+    later = ended_by(112.0)
+    sample = settled_games(later, 100.0, 112.0, longest)
+    assert len(sample) == 100 and abs(sum(g["exit"] for g in sample) / 100 - 0.86) < 0.03
+    difficulty, combat = [1.0] * 7, [0.0] * 7
+    assert explore_first_step(sample, 0, difficulty, combat, 0.8, 0.9, 0.1, 100) is None and combat[0] == 0.0
+
+
+def test_settled_games_window_rules():
+    from doomai.ppo import settled_games
+
+    games = [{"start": s, "exit": 1.0} for s in (9.5, 10.0, 11.0, 12.0, 15.5)]
+    assert [g["start"] for g in settled_games(games, 10.0, 16.0, 4.0)] == [10.0, 11.0, 12.0]  # before since / too recent
+    assert [g["start"] for g in settled_games(games[::-1], 10.0, 16.0, 4.0, window=2)] == [11.0, 12.0]  # latest by start
+
+
 def test_upgrade_rate_counts_only_games_with_a_weapon_on_the_floor():
     from doomai.ppo import tier_summary
 

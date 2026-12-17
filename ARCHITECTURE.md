@@ -105,6 +105,10 @@ branch (`submission/weights/config.json`). Inference takes about 2 ms per decisi
 - **Curriculum**: per-tier difficulty rises by 0.1 when the recent exit rate passes 0.45 and falls by 0.05 below
   0.15; 35% of games are forced to full difficulty. `focus.py` shifts the tier mix from spec-test results (the
   submitted agent was trained with weights 1.25 / 1 / 1 / 1.25 for tiers 1 to 4, before the split into 7 tiers).
+  With `--explore-first` a tier grows its layout with no enemies (over `--explore-raise-at` exits, 30 games), then
+  raises its enemy level by `--combat-step` (over `--combat-raise-at`, `--combat-games` games). Both rules judge only
+  games that started after the tier's last change and at least one longest tick cap (about 21 updates) ago, so
+  quick exits cannot outnumber timeouts that have not ended yet (`ppo.settled_games`).
 - **Rewards** (`envs/shaped.py`, training only):
 
 | Event | Reward |

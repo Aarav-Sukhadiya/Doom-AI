@@ -502,6 +502,7 @@ def _build(tier: int, rng: random.Random, difficulty: float, mechanics: bool = F
 
 
 EXPECTED_LOCKS = {1: (0,), 2: (0,), 3: (1,), 4: (2,), 5: (2,), 6: (2, 3), 7: (2, 3)}
+MAX_EPISODE_TICKS = 10500  # no generated level's tick cap is longer
 TICK_FLOOR = {1: 2100, 2: 3150, 3: 4200, 4: 4200, 5: 4200, 6: 5250, 7: 6300}
 
 
@@ -585,7 +586,7 @@ def generate(tier: int, seed: int, difficulty: float = 1.0, mechanics: bool = Fa
         if moves is None:
             continue
         steps = moves * 2
-        ticks = int(min(10500, max(TICK_FLOOR[tier], steps * 4 * 5)))
+        ticks = int(min(MAX_EPISODE_TICKS, max(TICK_FLOOR[tier], steps * 4 * 5)))
         if combat is None or combat > 0.0:
             lines = _add_weapons(lines, random.Random(f"weapons-{name}-{seed}-{difficulty:.3f}"))
         if extra_ammo:
