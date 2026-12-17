@@ -107,8 +107,9 @@ branch (`submission/weights/config.json`). Inference takes about 2 ms per decisi
   submitted agent was trained with weights 1.25 / 1 / 1 / 1.25 for tiers 1 to 4, before the split into 7 tiers).
   With `--explore-first` a tier grows its layout with no enemies (over `--explore-raise-at` exits, 30 games), then
   raises its enemy level by `--combat-step` (over `--combat-raise-at`, `--combat-games` games). Both rules judge only
-  games that started after the tier's last change and at least one longest tick cap (about 21 updates) ago, so
-  quick exits cannot outnumber timeouts that have not ended yet (`ppo.settled_games`).
+  games that started after the tier's last change and at least that tier's longest tick cap ago (`ppo.tier_wait`:
+  about 5 updates for tier 1, 21 for tier 7), so quick exits cannot outnumber timeouts that have not ended yet
+  (`ppo.settled_games`).
 - **Rewards** (`envs/shaped.py`, training only):
 
 | Event | Reward |

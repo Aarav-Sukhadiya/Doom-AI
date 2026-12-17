@@ -503,6 +503,9 @@ def _build(tier: int, rng: random.Random, difficulty: float, mechanics: bool = F
 
 EXPECTED_LOCKS = {1: (0,), 2: (0,), 3: (1,), 4: (2,), 5: (2,), 6: (2, 3), 7: (2, 3)}
 MAX_EPISODE_TICKS = 10500  # no generated level's tick cap is longer
+# Longest tick cap measured per tier: 3150 seeds x layout 0 / 0.5 / 1 x mechanics off / on (tiers 2-6). Sampled, not a
+# bound: the trainer adds headroom and raises its own figure if a longer game turns up.
+TIER_MAX_TICKS = {1: 2200, 2: 4320, 3: 5040, 4: 5480, 5: 6320, 6: 6880, 7: 8480}
 TICK_FLOOR = {1: 2100, 2: 3150, 3: 4200, 4: 4200, 5: 4200, 6: 5250, 7: 6300}
 
 

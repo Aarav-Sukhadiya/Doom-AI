@@ -47,7 +47,7 @@ NEW_BRANCH_PREFIXES = ("slot_", "crumb_", "map_", "weapon.", "space_", "clock_",
 POOL_CATEGORIES = 4
 STAT_TIERS = list(range(1, NEAR_TIER + 1)) + [POOL_TIER_BASE + t for t in range(1, POOL_CATEGORIES + 1)]
 from doomai.tiers import OLD_TIER_COUNT  # noqa: E402  (checkpoints from before the 7-tier split: tiers 1-4)
-from doomai.maps.generate import MAX_EPISODE_TICKS  # noqa: E402
+from doomai.maps.generate import MAX_EPISODE_TICKS, TIER_MAX_TICKS  # noqa: E402
 
 
 def widen_tiers(values, fill_new: float | None = None):
@@ -201,11 +201,19 @@ def tier_scalars(summary: dict) -> dict:
 
 def settled_games(games, since: float, now: float, longest: float, window: int = 100) -> list:
     """The curriculum's sample for one tier: the latest `window` games (by start) that started at or after update
-    `since` and before `now - longest`. Every game started in that span has ended by `now`, so quick exits cannot
+    `since` and before `now - longest` (that tier's longest game, see tier_wait). Every game started in that span has
+    ended by `now`, so quick exits cannot
     crowd out timeouts, which only end at the tick cap. Judging the first games to finish instead read tier 1 as
     1.00 exits two updates after a resume while it sat at 0.86 (lstm2, update 335). Times are in updates."""
     done = sorted((s for s in games if since <= s["start"] <= now - longest), key=lambda s: s["start"])
     return done[-window:]
+
+
+def tier_wait(tier: int, T: int, headroom: float = 1.25) -> float:
+    """Updates a generated tier's longest game can last: its measured longest tick cap plus headroom, 4 tics per
+    decision, T decisions per update. Tier 1 waits about 5 updates instead of the 21 the longest level of any tier
+    needs; the trainer raises the figure if a longer game turns up."""
+    return min(MAX_EPISODE_TICKS, headroom * TIER_MAX_TICKS.get(tier, MAX_EPISODE_TICKS)) / 4 / T
 
 
 def explore_first_step(hist, i: int, difficulty, combat, explore_raise_at: float, combat_raise_at: float,
@@ -695,7 +703,7 @@ def main(argv=None) -> None:
     # Curriculum samples (start update, exit, combat) per generated tier; see settled_games.
     curr_hist = {t: deque(maxlen=5000) for t in args.tiers}
     curr_since = {t: float(update) for t in args.tiers}
-    longest = MAX_EPISODE_TICKS / 4 / T  # updates the longest generated game can last (4 tics per decision)
+    longest = {t: tier_wait(t, T) for t in args.tiers}  # updates a tier's longest game can last
     recent = deque(maxlen=200)
     skipped, restarts_total = 0, 0
     start = time.time()
@@ -768,6 +776,9 @@ def main(argv=None) -> None:
                     tier_hist[st["tier"]].append(st)
                     recent.append(st)
                     if st["tier"] in curr_hist:  # ended after t + 1 of this rollout's T decisions
+                        if 1.25 * st.get("cap", 0) / T > longest[st["tier"]]:  # cap is in decisions
+                            longest[st["tier"]] = 1.25 * st["cap"] / T
+                            print(f"tier {st['tier']}: a {st['cap']:.0f}-decision game; settled wait now {longest[st['tier']]:.1f} updates", flush=True)
                         curr_hist[st["tier"]].append({"start": update + (t + 1 - st["steps"]) / T, "exit": st["exit"],
                                                       "combat": st.get("combat", 1.0)})
             ret_acc[lo:hi] = (ret_acc[lo:hi] + rewards) * (1.0 - dones)
@@ -910,7 +921,7 @@ def main(argv=None) -> None:
             hist = tier_hist[tier]
             if combat is not None:
                 # Explore-first: grow the layout with no enemies at the strict bar, then add combat.
-                games = settled_games(curr_hist[tier], curr_since[tier], update, longest)
+                games = settled_games(curr_hist[tier], curr_since[tier], update, longest[tier])
                 change = explore_first_step(games, tier - 1, difficulty, combat, args.explore_raise_at,
                                             args.combat_raise_at, args.combat_step, args.combat_games)
                 if change:

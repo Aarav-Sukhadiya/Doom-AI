@@ -215,6 +215,18 @@ def test_settled_games_window_rules():
     assert [g["start"] for g in settled_games(games[::-1], 10.0, 16.0, 4.0, window=2)] == [11.0, 12.0]  # latest by start
 
 
+def test_tier_wait_is_short_for_small_tiers_and_covers_sampled_levels():
+    from doomai.maps.generate import MAX_EPISODE_TICKS, generate
+    from doomai.ppo import tier_wait
+
+    assert 5 < tier_wait(1, 128) < 6 and tier_wait(7, 128) == MAX_EPISODE_TICKS / 4 / 128
+    assert all(tier_wait(t, 128) <= tier_wait(t + 1, 128) for t in range(1, 7))
+    for tier in range(1, 8):  # seeds outside the sample the table was measured on
+        for seed in range(90000, 90020):
+            ticks = generate(tier, seed, difficulty=1.0, mechanics=2 <= tier <= 6, combat=0.0).episode_ticks
+            assert ticks / 4 / 128 <= tier_wait(tier, 128), (tier, seed, ticks)
+
+
 def test_upgrade_rate_counts_only_games_with_a_weapon_on_the_floor():
     from doomai.ppo import tier_summary
 
