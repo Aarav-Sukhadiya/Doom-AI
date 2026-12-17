@@ -134,6 +134,12 @@ td.num, th.num { text-align: right; }
       <div class="legend" id="lg-gen-dead"></div><div class="chart" id="c-gen-dead"></div></div>
   </div>
   <div class="grid2">
+    <div class="card"><h2>Generated levels: layout size</h2><div class="sub" id="gen-level-sub">Curriculum layout level per tier: 0 smallest, 1 full size</div>
+      <div class="legend" id="lg-gen-level"></div><div class="chart" id="c-gen-level"></div></div>
+    <div class="card"><h2>Generated levels: enemy level</h2><div class="sub" id="gen-combat-sub">0 no enemies, 1 the tier's normal enemies</div>
+      <div class="legend" id="lg-gen-combat"></div><div class="chart" id="c-gen-combat"></div></div>
+  </div>
+  <div class="grid2">
     <div class="card"><h2>Generated levels: weapon upgrades</h2><div class="sub">Of games with a shotgun or chaingun on the floor, share where it picked up a better gun than the one in hand</div>
       <div class="legend" id="lg-gen-upg"></div><div class="chart" id="c-gen-upg"></div></div>
     <div class="card"><h2>Generated levels: upgrades per game</h2><div class="sub">All games, including guns dropped by killed enemies</div>
@@ -419,6 +425,13 @@ function renderMain(p) {
   // 1. Finishing maps
   const xs = diag.map(r => r.update), byU = i => `update ${xs[i]}`;
   const rateOpt = (label, extra = {}) => ({y0: 0, y1: 1, label, yfmt: pct, xname: byU, endLabels: true, ...extra});
+  const cur = p.curriculum || {};
+  document.getElementById("gen-level-sub").textContent = cur.explore_first
+    ? `0 smallest, 1 full size. Rises 0.1 when a tier passes ${pct(cur.explore_raise_at)} exits (30 games, no enemies); ${pct(cur.hard_share)} of games play full size anyway`
+    : `0 smallest, 1 full size. Rises 0.1 past ${pct(cur.raise_at)} exits, falls 0.05 under 15%`;
+  document.getElementById("gen-combat-sub").textContent = !cur.explore_first ? "No explore-first curriculum: every game has the tier's normal enemies"
+    : cur.combat_raise_at > 1 ? "0 no enemies, 1 the tier's normal enemies. Enemies are switched off for this run"
+    : `0 no enemies, 1 the tier's normal enemies. Rises 0.1 once the layout is full size and ${cur.combat_games} games pass ${pct(cur.combat_raise_at)} exits; falls 0.05 under 15%`;
   const genSeries = k => GEN.map(t => ({...t, ys: diag.map(r => r[`t${t.t}_${k}`]), ns: diag.map(r => r[`t${t.t}_games`])}));
   const realSeries = k => REAL.map(t => { const st = diag.map(r => realStat(r, t.t, k, state.skill)); return {...t, ys: st.map(x => x.v), ns: st.map(x => x.n)}; });
   for (const id of ["real-exit-sub", "real-dead-sub", "real-to-sub"]) document.getElementById(id).textContent =
@@ -427,6 +440,10 @@ function renderMain(p) {
     legend("lg-gen-exit", GEN); legend("lg-gen-dead", GEN); legend("lg-real-exit", REAL); legend("lg-real-dead", REAL); legend("lg-real-to", REAL);
     lineChart(document.getElementById("c-gen-exit"), xs, genSeries("exit"), rateOpt("Generated levels exit rate"));
     lineChart(document.getElementById("c-gen-dead"), xs, genSeries("dead"), rateOpt("Generated levels death rate"));
+    legend("lg-gen-level", GEN); legend("lg-gen-combat", GEN);
+    const lvlOpt = label => ({y0: 0, y1: 1, label, yfmt: v => v == null ? "n/a" : v.toFixed(2), xname: byU, endLabels: true});
+    lineChart(document.getElementById("c-gen-level"), xs, genSeries("level"), lvlOpt("Layout size"));
+    lineChart(document.getElementById("c-gen-combat"), xs, genSeries("combat"), lvlOpt("Enemy level"));
     legend("lg-gen-upg", GEN); legend("lg-gen-upgn", GEN);
     lineChart(document.getElementById("c-gen-upg"), xs, genSeries("upgrade_rate"), rateOpt("Weapon upgrade rate"));
     const upg = genSeries("better_pickups"), upgMax = Math.max(1, ...upg.flatMap(s => s.ys).filter(v => v != null));
@@ -436,7 +453,7 @@ function renderMain(p) {
     lineChart(document.getElementById("c-real-dead"), xs, realSeries("dead"), rateOpt("Real maps death rate"));
     lineChart(document.getElementById("c-real-to"), xs, realSeries("timeout"), rateOpt("Real maps out of time"));
   } else {
-    for (const id of ["c-gen-exit", "c-gen-dead", "c-real-exit", "c-real-dead", "c-real-to"]) empty(id, "Waiting for runs/" + RUN + "/diag.jsonl (one row every 10 updates).");
+    for (const id of ["c-gen-exit", "c-gen-dead", "c-gen-level", "c-gen-combat", "c-real-exit", "c-real-dead", "c-real-to"]) empty(id, "Waiting for runs/" + RUN + "/diag.jsonl (one row every 10 updates).");
   }
   legend("lg-ends", ENDS, true);
   if (dl.tiers) {

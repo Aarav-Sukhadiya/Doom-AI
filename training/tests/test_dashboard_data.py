@@ -28,3 +28,12 @@ def test_current_rows_carry_the_layout_level(tmp_path, monkeypatch):
     _diag(tmp_path / "cur", [10, 20], 0.3)
     rows, _ = dd.diagnostics("cur", [])
     assert rows[-1]["t2_level"] == 0.02 and abs(rows[-1]["t2_timeout"] - 0.68) < 1e-9
+
+
+def test_levels_carry_layout_and_enemy_level():
+    from doomai.dashboard_data import levels
+
+    row = levels({"difficulty": [1.0, 0.3] + [0.0] * 5, "combat": [0.2] + [0.0] * 6})
+    assert row["t1_level"] == 1.0 and row["t2_level"] == 0.3 and row["t1_combat"] == 0.2 and row["t7_combat"] == 0.0
+    normal = levels({"difficulty": [0.5] * 7, "combat": None})  # no explore-first: normal enemies everywhere
+    assert all(normal[f"t{t}_combat"] == 1.0 for t in range(1, 8))
