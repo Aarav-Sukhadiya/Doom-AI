@@ -26,6 +26,7 @@ from doomai.tiers import NEAR_EXIT as NEAR_TIER  # noqa: E402  (real-map games s
 from doomai.tiers import PACKS as PACK_TIER  # noqa: E402  (community map packs, doomai.realmaps)
 from doomai.tiers import POOL_BASE as POOL_TIER_BASE  # noqa: E402  (curated pool maps: 10 + the map's category)
 from doomai.tiers import SCATTER as SCATTER_TIER  # noqa: E402  (levels in the scattered-rooms style)
+from doomai.tiers import TERRAIN as TERRAIN_TIER  # noqa: E402  (scattered rooms with stairs, ledges, lifts and gates)
 from doomai.tiers import TIER_COUNT  # noqa: E402  (generated tiers 1-7)
 
 GAUNTLET_TIERS = (5, 6, 7)  # the gauntlet tiers: --gauntlet-ammo adds ammo to these
@@ -36,6 +37,10 @@ FREEDOOM1_MAPS = [f"E{e}M{m}" for e in range(1, 5) for m in range(1, 10) if f"E{
 REAL_MAP_SKILLS = (1, 2, 3)
 REAL_MAP_SKILL_P = (0.1, 0.2, 0.7)
 REAL_MAP_SKILL_P_FIRST = (0.6, 0.3, 0.1)  # with --ramp, when real maps first appear: mostly few, weak monsters
+# --real-ramp: one level from 0 to 1 per kind of real-map game. It is the share of the map's monsters that are there, and for
+# starts near the exit also how far away they may be: (100, 800) units at 0, (100, 4000) at 1.
+REAL_KINDS = ("maps", "pool", "near")
+NEAR_FIRST, NEAR_LAST, NEAR_LOW = 800.0, 4000.0, 100.0
 
 
 def start_tracker(tracker: LandmarkTracker, env) -> None:
@@ -51,7 +56,9 @@ def worker_main(remote, worker_id: int, envs_per_worker: int, difficulty, weight
     from doomai.envs.shaped import ShapedDoomEnv
     from doomai.maps.generate import generate, seeds_for
     from doomai.maps.grid import write_grid_wad
+    from doomai.envs.thin import thin_args
     from doomai.maps.scatter import SCATTER_TIERS, generate_scatter
+    from doomai.maps.terrain import generate_terrain
 
     from concurrent.futures import ThreadPoolExecutor
 
@@ -101,6 +108,8 @@ def worker_main(remote, worker_id: int, envs_per_worker: int, difficulty, weight
     # Share of tier 2-7 practice levels built in the scattered-rooms style (no random draw when off). They follow their
     # tier's difficulty and combat level but do not count towards it.
     scatter_share = float(practice.get("scatter_share", 0.0))
+    terrain_share = float(practice.get("terrain_share", 0.0))  # the same for doomai.maps.terrain
+    real_level = practice.get("real_level")  # --real-ramp: shared levels, one per REAL_KINDS
 
     # The true state of the game beside every observation, for the learner's critic only (doomai.critic).
     truth = bool(practice.get("truth", False))
@@ -121,14 +130,26 @@ def worker_main(remote, worker_id: int, envs_per_worker: int, difficulty, weight
         n = lambda kinds: float(sum(grid.count(c) for c in kinds))  # noqa: E731
         return {"level_enemies": n("zsidckl"), "level_hard": n("ckl"), "level_health": n("hm"), "level_ammo": n("ae"), "level_weapons": n("gn")}
 
+    def real_game(i, kind, wad, map_name, **kwargs):
+        """A real-map game, with --real-ramp only as many monsters as the level of its kind says."""
+        if real_level is None:
+            return ShapedDoomEnv(wad, map_name, **kwargs), {}
+        level = round(float(real_level[REAL_KINDS.index(kind)]), 2)
+        overlay = Path(map_dir) / f"w{worker_id}_e{i}_thin.wad"
+        env = ShapedDoomEnv(wad, map_name, engine_args=thin_args(wad, map_name, level, build_rng, str(overlay)), **kwargs)
+        overlay.unlink(missing_ok=True)  # the engine keeps it open
+        if kind == "near":
+            env.near_exit_range = (NEAR_LOW, NEAR_FIRST + level * (NEAR_LAST - NEAR_FIRST))
+        return env, {"real_kind": float(REAL_KINDS.index(kind)), "real_level": level}
+
     def build(i):
         scale = 1.0 if ramp is None else float(ramp[0])
         if pool and build_rng.random() < pool_share * scale:
             choice = pool if ramp is None else opened(pool, scale)
             e = choice[int(build_rng.integers(len(choice)))]
             # Pool maps play at the evaluation's skill with the tick cap sized to their scripted walk.
-            env = ShapedDoomEnv(e["wad"], e["map"], episode_ticks=int(e["ticks"]), reward=pool_reward)
-            env.meta = {"pool_id": e["id"], "pool_tier": float(e["tier"]), "pool_walk": float(e["walk_ticks"])}
+            env, extra = real_game(i, "pool", e["wad"], e["map"], episode_ticks=int(e["ticks"]), reward=pool_reward)
+            env.meta = {**extra, "pool_id": e["id"], "pool_tier": float(e["tier"]), "pool_walk": float(e["walk_ticks"])}
             return env, POOL_TIER_BASE + int(e["tier"])
         if real_maps and build_rng.random() < freedoom_share * scale:
             import doom_env.wrapper as wrapper
@@ -138,12 +159,15 @@ def worker_main(remote, worker_id: int, envs_per_worker: int, difficulty, weight
             # Practice only: real maps sometimes on easier skills (fewer, weaker monsters) so the agent
             # lives long enough to learn their layouts. Evaluation always uses the official skill 3.
             skill = wrapper.SKILL = int(build_rng.choice(REAL_MAP_SKILLS, p=[(1 - scale) * a + scale * b for a, b in zip(REAL_MAP_SKILL_P_FIRST, skill_p)]))
+            near = float(practice.get("near_exit", 0.0))
+            if real_level is not None:  # decided here, as the level sets this game's monsters too
+                near = float(build_rng.random() < near)
             try:
-                env = ShapedDoomEnv(wad, map_name, reward=reward_cfg, auto_ticks=True)  # cap sized to the map (ExitHint.ticks)
+                env, extra = real_game(i, "near" if near == 1.0 else "maps", wad, map_name, reward=reward_cfg, auto_ticks=True)  # cap sized to the map (ExitHint.ticks)
             finally:
                 wrapper.SKILL = 3
-            env.near_exit_p = float(practice.get("near_exit", 0.0))
-            env.meta = {"skill": float(skill), "pack": Path(wad).stem.lower() if wad.startswith(vz_dir) else Path(wad).parent.name}
+            env.near_exit_p = near
+            env.meta = {**extra, "skill": float(skill), "pack": Path(wad).stem.lower() if wad.startswith(vz_dir) else Path(wad).parent.name}
             return env, FREEDOOM_TIER if wad.startswith(vz_dir) else PACK_TIER
         w = np.array(weights[:], np.float64)
         tier = int(build_rng.choice(TIER_COUNT, p=w / w.sum())) + 1
@@ -152,17 +176,21 @@ def worker_main(remote, worker_id: int, envs_per_worker: int, difficulty, weight
         c = None if combat is None else round(float(combat[tier - 1]), 2)
         mech = 2 <= tier <= 6 and build_rng.random() < practice.get("mechanics_share", 0.0)
         ammo = int(practice.get("gauntlet_ammo", 0)) if tier in GAUNTLET_TIERS else 0
-        scatter = scatter_share > 0 and tier in SCATTER_TIERS and build_rng.random() < scatter_share
-        if scatter:
+        terrain = terrain_share > 0 and tier in SCATTER_TIERS and build_rng.random() < terrain_share
+        scatter = not terrain and scatter_share > 0 and tier in SCATTER_TIERS and build_rng.random() < scatter_share
+        if terrain:
+            level = generate_terrain(tier, int(build_rng.choice(train_seeds)), difficulty=round(d, 2), combat=c, extra_ammo=ammo)
+        elif scatter:
             level = generate_scatter(tier, int(build_rng.choice(train_seeds)), difficulty=round(d, 2), combat=c, extra_ammo=ammo)
         else:
             level = generate(tier, int(build_rng.choice(train_seeds)), difficulty=round(d, 2), mechanics=mech, extra_ammo=ammo, combat=c)
-        env = ShapedDoomEnv(write_level(i, level), "MAP01", episode_ticks=level.episode_ticks, reward=reward_cfg, subgoal_grid=level.grid)
+        env = ShapedDoomEnv(write_level(i, level), "MAP01", episode_ticks=level.episode_ticks, reward=reward_cfg, subgoal_grid=level.grid,
+                            **({"subgoal_heights": level.looks["heights"]} if terrain else {}))
         env.meta = {"difficulty": round(d, 2), "combat": 1.0 if c is None else c, **contents(level.grid), "level_doors": float(level.grid.count("D")),
                     "level_steps": float(level.shortest_steps), "switch_exit": float(level.exit_kind == "switch"), "mechanics": float(bool(level.mechanics))}
-        if scatter:
+        if scatter or terrain:
             env.meta["scatter_tier"] = float(tier)
-            return env, SCATTER_TIER
+            return env, TERRAIN_TIER if terrain else SCATTER_TIER
         return env, tier
 
     pending = [builder.submit(build, i) for i in range(envs_per_worker)]

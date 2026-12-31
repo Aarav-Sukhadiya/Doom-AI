@@ -56,6 +56,17 @@ exit (tier 10). Every real map gets a tick cap sized to its walk from the start 
 (`ExitHint.ticks`: 2100 + 4 x walking time, 4200-21000; near-exit starts from their own distance; 8400 when no
 route is known), in practice, validation, the spec test and the watch tools alike. There is no fixed real-map cap.
 
+Leading up to real maps (all off by default; built 2027-01-01 after a test in which the agent finished 91% of tier 5-7
+levels without monsters but only 6% of real maps without monsters):
+
+- `--real-ramp`: real maps start with no monsters, and near-exit starts 100-800 units from the exit. Whole maps, pool maps and
+  near-exit starts each have a level that rises by `--combat-step` past `--real-raise-at` exits (0.75): it is the share of the
+  monsters that are there, and for near-exit starts also the distance, up to 4000 units. The log prints `real maps (near) level`.
+- `--terrain-share 0.4`: tier 2-7 practice levels with stairs, ledges, lifts, gates with a remote switch and uneven rooms
+  (`maps/terrain.py`, tier 19, `terrain` in the log). `--scatter-share` then applies to the rest.
+- `--hint-switches`: the exit hint leads to the switch of a closed barrier before the barrier.
+- `--pool-exit-hint 0.25`: the same pull on pool maps as on the others.
+
 `--auto-mix` moves practice off tiers already won over 90% of the time, and `--enemy-kind` adds the exact kind of each
 visible enemy as an input (`--init` accepts it on an older run). Background validation plays
 `--eval-per-tier 40` levels per tier and prints its margin of error.

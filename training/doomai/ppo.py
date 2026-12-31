@@ -38,16 +38,17 @@ from doomnet import split_logits  # noqa: E402
 from doomobs import HEADS, next_use_cooldown  # noqa: E402
 
 from doomai.critic import PREFIX, TruthCriticNet, critic_part, playing_part  # noqa: E402
-from doomai.worker import FREEDOOM_TIER, NEAR_TIER, PACK_TIER, POOL_TIER_BASE, SCATTER_TIER, TIER_COUNT, worker_main  # noqa: E402
+from doomai.worker import FREEDOOM_TIER, NEAR_TIER, PACK_TIER, POOL_TIER_BASE, REAL_KINDS, SCATTER_TIER, TERRAIN_TIER, TIER_COUNT, worker_main  # noqa: E402
 
 # Parameter-name prefixes of input branches that --init may add to an older checkpoint (zero-initialised).
 NEW_BRANCH_PREFIXES = ("slot_", "crumb_", "map_", "weapon.", "space_", "clock_", "entv_", "kind_", "critic_")
 
 # Stats tags: generated tiers 1-7, Freedoom 8, community packs 9, real maps started near the exit 10, and the
 # curated pool 11-14 (POOL_TIER_BASE + the official category, 1-4, each pool map was labelled with) and
-# scattered-rooms levels 18.
+# scattered-rooms levels 18, the same with stairs, ledges, lifts and gates 19.
 POOL_CATEGORIES = 4
-STAT_TIERS = list(range(1, NEAR_TIER + 1)) + [POOL_TIER_BASE + t for t in range(1, POOL_CATEGORIES + 1)] + [SCATTER_TIER]
+STAT_TIERS = list(range(1, NEAR_TIER + 1)) + [POOL_TIER_BASE + t for t in range(1, POOL_CATEGORIES + 1)] + [SCATTER_TIER, TERRAIN_TIER]
+KIND_TIERS = {"maps": (FREEDOOM_TIER, PACK_TIER), "pool": tuple(POOL_TIER_BASE + t for t in range(1, POOL_CATEGORIES + 1)), "near": (NEAR_TIER,)}
 from doomai.tiers import OLD_TIER_COUNT  # noqa: E402  (checkpoints from before the 7-tier split: tiers 1-4)
 from doomai.maps.generate import MAX_EPISODE_TICKS, TIER_MAX_TICKS  # noqa: E402
 
@@ -75,6 +76,8 @@ def status_part(t: int, hist, difficulty, combat) -> str:
         return f"packs:exit={mean('exit'):.2f}/areas={mean('sectors'):.0f}/dead={mean('dead'):.2f}"
     if t == NEAR_TIER:
         return f"near:exit={mean('exit'):.2f}/dead={mean('dead'):.2f}"
+    if t == TERRAIN_TIER:
+        return f"terrain:exit={mean('exit'):.2f}/dead={mean('dead'):.2f}"
     if t == SCATTER_TIER:
         return f"scatter:exit={mean('exit'):.2f}/dead={mean('dead'):.2f}"
     return f"pool{t - POOL_TIER_BASE}:exit={mean('exit'):.2f}/dead={mean('dead'):.2f}"
@@ -84,6 +87,8 @@ def reward_options(args) -> dict:
     """The reward terms the flags change (doomai.envs.shaped.REWARD); the penalties are given as positive numbers."""
     out = {"subgoal": args.subgoal, "exit_hint": args.exit_hint}
     extra = {"shot_hit": args.shot_hit, "shot_miss": -args.shot_miss, "turn_flip": -args.turn_flip}
+    if args.hint_switches:
+        out["hint_switches"] = 1.0
     return {**out, **{k: v for k, v in extra.items() if v}}
 
 
@@ -537,6 +542,10 @@ def main(argv=None) -> None:
     p.add_argument("--turn-flip", type=float, default=0.0, help="penalty for turning straight back the other way, as a positive number (try 0.02)")
     p.add_argument("--priv-critic", action="store_true", help="the value estimate also sees the true state (way to the next goal, enemies left, time used); training only, the policy never sees it and it is not saved with the playing weights (needs --subgoal)")
     p.add_argument("--near-exit", type=float, default=0.0, help="share of real-map practice games started near the exit (needs --exit-hint; logged as tier 10)")
+    p.add_argument("--real-ramp", action="store_true", help="real maps start without monsters, and starts near the exit really near it; one level per kind (whole maps, pool, near the exit) brings back the monsters and moves those starts away, by --combat-step past --real-raise-at exits over --combat-games games (needs --ramp and --exit-hint)")
+    p.add_argument("--real-raise-at", type=float, default=0.75, help="--real-ramp: raise a kind's level when its exit rate passes this")
+    p.add_argument("--hint-switches", action="store_true", help="the exit hint leads to the switch of a closed barrier before the barrier itself (needs --exit-hint)")
+    p.add_argument("--terrain-share", type=float, default=0.0, help="share of tier 2-7 practice levels with real-map features: stairs, ledges, lifts, gates with a remote switch, uneven rooms (logged as tier 19); --scatter-share applies to the rest")
     p.add_argument("--packs", action="store_true", help="also practise on the community map packs in doomai.realmaps (counts toward --freedoom-share, logged as tier 9)")
     p.add_argument("--real-skill-p", type=float, nargs=3, default=None, help="chance of skill 1, 2 and 3 on real maps in practice (default 0.1 0.2 0.7)")
     p.add_argument("--aim-mask", action="store_true", help="fire only when an enemy is near the crosshair (needs --fire-mask)")
@@ -555,6 +564,12 @@ def main(argv=None) -> None:
         p.error("--shot-hit, --shot-miss and --turn-flip take positive numbers")
     if not 0 <= args.scatter_share < 1:
         p.error("--scatter-share must be at least 0 and below 1: the other games are what raises each tier's difficulty")
+    if not 0 <= args.terrain_share < 1:
+        p.error("--terrain-share must be at least 0 and below 1, like --scatter-share")
+    if args.real_ramp and not (args.ramp and args.exit_hint > 0):
+        p.error("--real-ramp needs --ramp and --exit-hint above 0")
+    if args.hint_switches and args.exit_hint <= 0:
+        p.error("--hint-switches needs --exit-hint above 0")
     if args.priv_critic and args.subgoal <= 0:
         p.error("--priv-critic needs --subgoal above 0: both read the way to the next goal")
 
@@ -596,6 +611,7 @@ def main(argv=None) -> None:
     weights = mp.Array("d", [0.0] * TIER_COUNT, lock=False)
     # --ramp: per-tier combat level (0 = no enemies, 1 = normal); None keeps normal enemies everywhere.
     combat = mp.Array("d", [0.0] * TIER_COUNT, lock=False) if args.ramp else None
+    real_level = mp.Array("d", [0.0] * len(REAL_KINDS), lock=False) if args.real_ramp else None
     for t in args.tiers:
         weights[t - 1] = 1.0
     ret_norm = RunningStd()
@@ -618,6 +634,8 @@ def main(argv=None) -> None:
             # New tiers start with no enemies and ramp up like the others.
             for i, c in enumerate(widen_tiers(ck.get("combat"), 0.0) or [0.0] * TIER_COUNT):
                 combat[i] = c
+        if real_level is not None and ck.get("real_level"):
+            real_level[:] = ck["real_level"]
         ret_norm.mean, ret_norm.var, ret_norm.count = ck["ret_norm"]
         print(f"resumed {args.resume} at update {update}, {total_steps} steps", flush=True)
         if len(ck["difficulty"]) == OLD_TIER_COUNT:
@@ -662,7 +680,8 @@ def main(argv=None) -> None:
                       practice={"mechanics_share": args.mechanics_share, "gauntlet_ammo": args.gauntlet_ammo,
                                 "packs": args.packs, "real_skill_p": args.real_skill_p, "near_exit": args.near_exit,
                                 "freedoom_maps": [m.strip().upper() for m in args.freedoom_maps.split(",") if m.strip()],
-                                "scatter_share": args.scatter_share, "truth": args.priv_critic,
+                                "scatter_share": args.scatter_share, "terrain_share": args.terrain_share, "truth": args.priv_critic,
+                                **({"real_level": real_level} if real_level is not None else {}),
                                 **({"ramp": ramp} if ramp is not None else {}),
                                 **({"pool_share": args.pool_share, "pool_tiers": args.pool_tiers, "pool_exit_hint": args.pool_exit_hint,
                                     "pool_manifest": args.pool_manifest} if args.pool_share > 0 else {})}, combat=combat)
@@ -690,6 +709,11 @@ def main(argv=None) -> None:
     curr_hist = {t: deque(maxlen=5000) for t in judged}
     curr_since = {t: float(update) for t in judged}
     longest = {t: tier_wait(t, T) for t in judged}  # updates a tier's longest game can last
+    # --real-ramp: the same samples per kind of real-map game; the wait grows with the longest game seen.
+    kinds = REAL_KINDS if real_level is not None else ()
+    real_hist = {k: deque(maxlen=5000) for k in kinds}
+    real_since = {k: float(update) for k in kinds}
+    real_longest = dict.fromkeys(kinds, 5.0)
     skipped = 0
     start = time.time()
     deadline = start + args.hours * 3600
@@ -711,6 +735,7 @@ def main(argv=None) -> None:
             "steps": total_steps,
             "difficulty": list(difficulty[:]),
             "combat": None if combat is None else list(combat[:]),
+            "real_level": None if real_level is None else list(real_level[:]),
             "ret_norm": (ret_norm.mean, ret_norm.var, ret_norm.count),
             "ent_coef": ent_coef,
             "args": vars(args),
@@ -779,6 +804,11 @@ def main(argv=None) -> None:
                     st = r[3]
                     st["return"] = ret_acc[lo + i] + rewards[i]
                     tier_hist[st["tier"]].append(st)
+                    if "real_level" in st:
+                        kind = REAL_KINDS[int(st["real_kind"])]
+                        real_longest[kind] = max(real_longest[kind], 1.25 * st["cap"] / T)
+                        if st["tier"] in KIND_TIERS[kind]:  # not when a near-exit start failed and the game began at the normal start
+                            real_hist[kind].append({"start": update + (t + 1 - st["steps"]) / T, "exit": st["exit"], "combat": st["real_level"]})
                     if st["tier"] in curr_hist:  # ended after t + 1 of this rollout's T decisions
                         if 1.25 * st.get("cap", 0) / T > longest[st["tier"]]:  # cap is in decisions
                             longest[st["tier"]] = 1.25 * st["cap"] / T
@@ -915,7 +945,7 @@ def main(argv=None) -> None:
                     "action_share": {n: np.bincount(choice_np[:, i], minlength=k).tolist() for i, (n, k) in enumerate(HEADS)},
                     "grad_norm": diag_grads, "weight_norm": group_norms(net),
                     "branch_scale": branch_scale(net, *diag_batch),
-                    "difficulty": list(difficulty[:]), "combat": None if combat is None else list(combat[:]), "tier_weights": list(weights[:]),
+                    "difficulty": list(difficulty[:]), "combat": None if combat is None else list(combat[:]), "real_level": None if real_level is None else list(real_level[:]), "tier_weights": list(weights[:]),
                     "tiers": {str(t): tier_summary(list(tier_hist[t])) for t in tier_hist if tier_hist[t]},
                 }
                 for n, c in diag["action_share"].items():
@@ -929,6 +959,15 @@ def main(argv=None) -> None:
                 curr_hist[tier].clear()
                 curr_since[tier] = float(update)
                 print(f"update {update}: tier {tier} {change}", flush=True)
+
+        for k, kind in enumerate(kinds):
+            games = settled_games(real_hist[kind], real_since[kind], update, real_longest[kind])
+            if sync_step(games, k, real_level, real_level, args.real_raise_at, args.combat_step, args.combat_games):
+                for t in KIND_TIERS[kind]:
+                    tier_hist[t].clear()
+                real_hist[kind].clear()
+                real_since[kind] = float(update)
+                print(f"update {update}: real maps ({kind}) level -> {real_level[k]:g} (exit {np.mean([g['exit'] for g in games]):.2f})", flush=True)
 
         settled = lambda t: settled_games(curr_hist[t], curr_since[t], update, longest[t])  # noqa: E731
         if ramp is not None:

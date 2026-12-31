@@ -14,6 +14,7 @@ import numpy as np
 from doomai.maps.grid import CELL
 
 FWD, TURN_L, TURN_R, USE = 0, 4, 5, 7
+KEY_AT = {"b": 0, "y": 1, "r": 2}  # place in privileged_state()["keys"]
 
 
 def cell_center(r: int, c: int, rows: int) -> tuple[float, float]:
@@ -29,7 +30,7 @@ def walk(env, lines: list[str], path: list[tuple[int, int]], max_steps: int = 30
     stuck = 0
     info = {}
     decisions = 0
-    pressed_switch = False
+    pressed_switch, shut = False, None
     for step in range(max_steps * 4):
         if decisions >= max_steps:
             break
@@ -46,7 +47,8 @@ def walk(env, lines: list[str], path: list[tuple[int, int]], max_steps: int = 30
         if ch == "S" and pressed_switch:
             idx += 1
             continue
-        if ch not in "XRBYDSG" and math.hypot(tx - x, ty - y) < 24 and idx < len(targets) - 1:
+        fell_past = ch in KEY_AT and st["keys"][KEY_AT[ch]] < 0.5  # over a drop it can cross the cell above the key
+        if ch not in "XRBYDSG" and not fell_past and math.hypot(tx - x, ty - y) < 24 and idx < len(targets) - 1:
             idx += 1
             continue
         bearing = math.degrees(math.atan2(ty - y, tx - x))
@@ -61,12 +63,13 @@ def walk(env, lines: list[str], path: list[tuple[int, int]], max_steps: int = 30
         moved = last_pos is not None and math.hypot(x - last_pos[0], y - last_pos[1]) > 1.0
         stuck = 0 if moved else stuck + 1
         last_pos = (x, y)
+        if ch == "S" and not pressed_switch:  # pressed once something has opened
+            shut = st["sector_ceiling"] if shut is None else shut
+            pressed_switch = bool(np.any(st["sector_ceiling"] > shut + 1))
         near_special = ch in "XRBYDSL" and math.hypot(tx - x, ty - y) < 100 and (ch != "L" or st["z"] < 48)
         if (near_special or stuck > 3) and decisions - last_use > 20:
             action[USE] = 1
             last_use = decisions
-            if ch == "S" and abs(err) < 20 and math.hypot(tx - x, ty - y) < 90:
-                pressed_switch = True
         if ch in "RBYDG" and math.hypot(tx - x, ty - y) < 20 and idx < len(targets) - 1:
             idx += 1
         _, _, term, trunc, info = env.step(action)

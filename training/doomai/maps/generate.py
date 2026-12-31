@@ -313,10 +313,16 @@ def _crop(canvas: _Canvas) -> list[str]:
     return ["".join(canvas.g[r][c0 : c1 + 1]) for r in range(r0, r1 + 1)]
 
 
-def solve_path(lines: list[str]) -> list[tuple[int, int]] | None:
+def climbable(heights: list | None, lines: list[str], a: tuple[int, int], b: tuple[int, int]) -> bool:
+    """Whether the player can go from cell a to its neighbour b: at most 24 units up, unless b is a lift. Drops are fine."""
+    return heights is None or lines[b[0]][b[1]] == "L" or heights[b[0]][b[1]] - heights[a[0]][a[1]] <= 24
+
+
+def solve_path(lines: list[str], heights: list | None = None) -> list[tuple[int, int]] | None:
     """Shortest cell path from P to an exit cell (E, or the X switch itself), collecting keys on the way.
     Mechanics: an S switch is "entered" (pressed) from its floor cell and opens every G; stepping onto
-    a T pad continues from the t destination; lifts (L) and high floor (=) are walkable."""
+    a T pad continues from the t destination; lifts (L) and high floor (=) are walkable.
+    heights (doomai.maps.terrain): the floor height of every cell, where a high step can only be walked down."""
     start = next((r, c) for r, line in enumerate(lines) for c, ch in enumerate(line) if ch == "P")
     dest = next(((r, c) for r, line in enumerate(lines) for c, ch in enumerate(line) if ch == "t"), None)
     key_bit = {"r": 1, "b": 2, "y": 4, "S": 8}
@@ -338,6 +344,8 @@ def solve_path(lines: list[str]) -> list[tuple[int, int]] | None:
         for dy, dx in moves:
             nr, nc = r + dy, c + dx
             ch = lines[nr][nc]
+            if ch not in "#XS" and lines[r][c] != "S" and not climbable(heights, lines, (r, c), (nr, nc)):
+                continue
             if ch in "XE":
                 path = [(nr, nc)]
                 node = ((r, c), keys)
@@ -354,8 +362,8 @@ def solve_path(lines: list[str]) -> list[tuple[int, int]] | None:
     return None
 
 
-def solve(lines: list[str]) -> int | None:
-    path = solve_path(lines)
+def solve(lines: list[str], heights: list | None = None) -> int | None:
+    path = solve_path(lines, heights)
     return None if path is None else len(path) - 1
 
 

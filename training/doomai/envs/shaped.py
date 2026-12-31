@@ -17,6 +17,7 @@ from doom_env import spaces as S
 from doom_env.wrapper import GAME_VARIABLES, DoomEnv
 
 from doomai.envs.exithint import held_colours
+from doomai.envs.thin import game_args
 
 REWARD = {
     "exit": 25.0,
@@ -57,6 +58,7 @@ REWARD = {
     "subgoal_exit_boost": 2.0,
     "exit_hint": 0.0,  # real maps: reward per 64 units closer to an exit along the map (doomai.envs.exithint)
     "new_cell_exit_boost": 3.0,
+    "hint_switches": 0.0,  # 1: the exit hint leads to the switch of a closed barrier first (ExitHint switches)
 }
 
 NEAR_EXIT = (300.0, 4000.0)  # practice near-exit starts: walking distance to the exit, drawn uniformly
@@ -134,11 +136,14 @@ class SectorLocator:
 
 
 class ShapedDoomEnv(DoomEnv):
-    def __init__(self, *args, reward: dict | None = None, subgoal_grid: str | None = None, auto_ticks: bool = False, **kwargs):
+    def __init__(self, *args, reward: dict | None = None, subgoal_grid: str | None = None, auto_ticks: bool = False, engine_args: str = "", subgoal_heights: list | None = None, **kwargs):
         """auto_ticks (real maps): replace episode_ticks with a cap sized to the map's route to the exit
         (ExitHint.ticks, or TICKS_NO_ROUTE when the map has no hint); a practice start near the exit gets a
-        cap sized to the walk left from there. Every real-map caller sets it; there is no fixed real-map cap."""
-        super().__init__(*args, **kwargs)
+        cap sized to the walk left from there. Every real-map caller sets it; there is no fixed real-map cap.
+        engine_args: extra arguments for the game itself, e.g. doomai.envs.thin's to leave monsters out (practice only).
+        subgoal_heights: floor heights of the subgoal grid's cells, for levels with drops (doomai.maps.terrain)."""
+        with game_args(engine_args):
+            super().__init__(*args, **kwargs)
         self._monsters = 0
         self.reward_cfg = dict(REWARD, **(reward or {}))
         self._locator: SectorLocator | None = None
@@ -146,7 +151,7 @@ class ShapedDoomEnv(DoomEnv):
         if subgoal_grid and self.reward_cfg["subgoal"] > 0:
             from doomai.envs.subgoals import Subgoals
 
-            self._subgoals = Subgoals(subgoal_grid)
+            self._subgoals = Subgoals(subgoal_grid, subgoal_heights)
         self._hint = None
         if not subgoal_grid and (self.reward_cfg["exit_hint"] > 0 or auto_ticks):
             from doomai.envs.exithint import ExitHint
@@ -154,7 +159,7 @@ class ShapedDoomEnv(DoomEnv):
             try:
                 import doom_env.wrapper as wrapper
 
-                self._hint = ExitHint(self.wad, self.map_name, skill=wrapper.SKILL)
+                self._hint = ExitHint(self.wad, self.map_name, skill=wrapper.SKILL, switches=self.reward_cfg["hint_switches"] > 0)
             except (ValueError, KeyError, IndexError, struct.error):
                 self._hint = None
         self._hint_phi = None
@@ -167,8 +172,10 @@ class ShapedDoomEnv(DoomEnv):
             self._set_ticks(TICKS_NO_ROUTE)
         self.map_ticks = self.episode_ticks
         self.near_exit_p = 0.0  # practice: chance a reset starts near the exit (needs the exit hint)
+        self.near_exit_range = None  # practice: (low, high) distance of those starts, on any open floor; None = NEAR_EXIT, on pickups
         self.start_dist = -1.0
         self._warped = False
+        self._moved = 0  # exit hint switches: bits of the barriers that have moved this game
 
     def _observe(self, state, first: bool = False) -> dict:
         """The official observation plus "pose", the true (x, y, angle), and "enemy_name", the class name of each visible
@@ -203,7 +210,17 @@ class ShapedDoomEnv(DoomEnv):
     def _hint_potential(self, st, keys) -> float | None:
         if self._hint is None:
             return None
-        return self._hint.potential(self._locator.locate(st["x"], st["y"]), st["x"], st["y"], held_colours(keys))
+        return self._hint.potential(self._locator.locate(st["x"], st["y"]), st["x"], st["y"], held_colours(keys) | self._barriers_moved(st))
+
+    def _barriers_moved(self, st) -> int:
+        """Bits of the hint's barriers whose floor or ceiling has moved at any time this game. They stay set when a lift goes
+        back up, or riding it would cost the reward again and calling it over and over would pay."""
+        for bit, sectors in self._hint.switch_sectors.items():
+            if not self._moved & bit:
+                now = st["sector_floor"][sectors], st["sector_ceiling"][sectors]
+                if any(np.any(np.abs(h - h0[sectors]) > 1.0) for h, h0 in zip(now, self._heights)):
+                    self._moved |= bit
+        return self._moved
 
     def _opened_locks(self) -> set[int]:
         opened = {int(lock) for lock in self._door[self._opened] if lock > 0}
@@ -250,6 +267,8 @@ class ShapedDoomEnv(DoomEnv):
         rng = self.np_random
         colours = sorted({c for c, _x, _y in hint.keys})
         want = sum(c for c in colours if rng.random() < 0.5)
+        if self.near_exit_range is not None and not hint.near_spots(want, *self.near_exit_range, rng, count=1):
+            want = sum(colours)  # the exit is behind a door these keys do not open
         g = self._game
         noop = self._to_buttons(np.zeros(9, np.int8))
         fwd, back = np.zeros(9, np.int8), np.zeros(9, np.int8)
@@ -267,6 +286,18 @@ class ShapedDoomEnv(DoomEnv):
             return -1.0
         # Some pickups fail (a key on a ledge or in a closed cage): plan with the keys actually held.
         held = held_colours(self._observe(g.get_state())["vitals"][KEY_SLICE])
+        if self.near_exit_range is not None:
+            low, high = self.near_exit_range
+            spots = hint.near_spots(held, *self._near_draw(rng), rng) or hint.near_spots(held, low, high, rng) or hint.near_spots(held, high, 2 * high, rng)
+            for x, y, d in spots:
+                self._warped = True
+                g.send_game_command(f"warp {x:.0f} {y:.0f}")
+                g.make_action(noop, 2)
+                if g.is_episode_finished():
+                    return -1.0
+                if np.hypot(g.get_game_variable(vd.GameVariable.POSITION_X) - x, g.get_game_variable(vd.GameVariable.POSITION_Y) - y) < 16:
+                    return float(d)
+            return -1.0  # no such spot on this map: a normal start
         pts = []
         for x, y in hint.things:
             phi = hint.potential(self._locator.locate(x, y), x, y, held)
@@ -281,6 +312,13 @@ class ShapedDoomEnv(DoomEnv):
         g.make_action(noop, 2)
         return float(d)
 
+    def _near_draw(self, rng) -> tuple[float, float]:
+        """A band of distances inside near_exit_range, so that far starts are as common as close ones."""
+        low, high = self.near_exit_range
+        width = max(200.0, (high - low) / 4)
+        at = rng.uniform(low, max(low, high - width))
+        return at, at + width
+
     def reset(self, *, seed=None, options=None):
         if self.auto_ticks and self.episode_ticks != self.map_ticks:
             self._set_ticks(self.map_ticks)  # undo a near-exit cap from the last game
@@ -288,6 +326,7 @@ class ShapedDoomEnv(DoomEnv):
         if self._locator is None:
             self._locator = SectorLocator(self.sector_polygons())
         self.start_dist = -1.0
+        self._moved, self._heights = 0, (self._geometry.floor.copy(), self._geometry.ceil.copy())
         if self.near_exit_p > 0 and self.np_random.random() < self.near_exit_p:
             self.start_dist = self._near_exit_start()
             if self.start_dist >= 0 and self.auto_ticks:

@@ -7,7 +7,8 @@ official scorer's four categories (docs/EVALUATION.md). Other numbers tag where 
 (10 + the official category each pool map was labelled with), 15 the spec test's tier 3 row with mechanics,
 16 and 17 are unused: 2026-12-22-gru-arenas and 2027-01-01-gru-arenas-kill-to-exit logged kill-to-win practice there, removed since;
 18 levels in the second style, scattered
-rooms (doomai.maps.scatter): practice levels of any tier 2-7, and a test row with tier 5's contents.
+rooms (doomai.maps.scatter): practice levels of any tier 2-7, and a test row with tier 5's contents;
+19 scattered levels with real-map features (doomai.maps.terrain), practice only.
 
 Before the 7-tier split there were four generated tiers; old tier 4 is today's tier 5 and the old "complex
 tier 4" is tier 7. practice_row_now and spec_record_now read records written then in today's numbers.
@@ -23,6 +24,7 @@ NEAR_EXIT = 10
 POOL_BASE = 10
 MECHANICS_ROW = 15
 SCATTER = 18
+TERRAIN = 19
 
 OLD_TIER_COUNT = 4
 # diag.jsonl practice tiers before the split: 4 gauntlet, 5 Freedoom, 6 complex, 7 packs, 8 near exit.

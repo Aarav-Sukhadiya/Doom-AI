@@ -48,7 +48,7 @@ applies). `runs/NAME/tier_weights.json` changes the tier mix while it runs (igno
 | --- | --- |
 | Rewards | `training/doomai/envs/shaped.py`, `REWARD` |
 | PPO and curriculum settings | `training/doomai/ppo.py` arguments |
-| Level tiers, seeds, tick caps | `training/doomai/maps/generate.py`; scattered rooms: `training/doomai/maps/scatter.py`; real maps: `training/doomai/envs/exithint.py`, `ExitHint.ticks` |
+| Level tiers, seeds, tick caps | `training/doomai/maps/generate.py`; scattered rooms: `training/doomai/maps/scatter.py`; stairs, ledges, lifts and gates: `training/doomai/maps/terrain.py`; real maps: `training/doomai/envs/exithint.py`, `ExitHint.ticks` |
 | Observation encoding, action heads, USE cooldown | `submission/doomobs.py` |
 | Network | `submission/doomnet.py` |
 | Odometry, landmarks, breadcrumbs, level map | `submission/landmarks.py` |
@@ -80,6 +80,12 @@ applies). `runs/NAME/tier_weights.json` changes the tier mix while it runs (igno
   (`realmaps.KILL_GATED`); check a new pack for sectors tagged 666 or 667, then run `python -m doomai.real_order`.
 - Scattered-rooms levels (`--scatter-share`, tier 18) need `looks=level.looks` in `write_grid_wad`; without it they compile
   with one look and whole areas merge into one sector. Areas count far higher on them, so never compare that number across styles.
+- Terrain levels (`--terrain-share`, tier 19) carry a floor height per cell in `level.looks["heights"]`: pass it to `write_grid_wad` (with
+  `looks`), `solve_path`, `Subgoals` and `ShapedDoomEnv` (`subgoal_heights`), or the guide climbs ledges the player can only drop off.
+- `--real-ramp` levels are separate from the tiers' and saved as `real_level`; practice exit rates on real maps mean little without them
+  (at level 0 there are no monsters). Validation and the tests always play every monster.
+- A running trainer reads this folder again when it validates or restarts a crashed worker, so keep the code importable and new
+  behaviour off by default while a run is going.
 - `--priv-critic` checkpoints keep the critic under `"critic"` in `latest.pt`; `--resume` can switch it on or off. `--init` restores
   only the layout difficulty: with `--ramp` give `--start-combat` too, or practice starts again at level 0 (a tier starts at the lower of the two).
 - Eleven trainer flags were removed on 2027-01-01, and the trainer refuses them: leave them out when copying an older run's `args.json`.

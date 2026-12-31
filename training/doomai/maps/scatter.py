@@ -123,8 +123,9 @@ def _scatter_rooms(rng: random.Random, count: int) -> tuple[_Canvas, list[Room]]
     return None
 
 
-def _layout(rng: random.Random, tier: int, difficulty: float):
-    """Rooms, corridors, locks and keys, player and exit; None when the draw does not work out."""
+def _layout(rng: random.Random, tier: int, difficulty: float, gate: bool = False):
+    """Rooms, corridors, locks and keys, player and exit; None when the draw does not work out. gate (doomai.maps.terrain): one
+    more barrier on the way, which a switch elsewhere opens."""
     low, high, extra = ROOMS[tier]
     placed = _scatter_rooms(rng, rng.randint(low, high + int(extra * difficulty)))
     if placed is None:
@@ -147,11 +148,13 @@ def _layout(rng: random.Random, tier: int, difficulty: float):
     exit_room = max(range(count), key=lambda i: far[i])
     n_locks = {2: 0, 3: 1, 7: 2 + (rng.random() < 0.5)}.get(tier, 2)
     lockable = [k for k in routes[exit_room] if halls[k].door]
-    if len(lockable) < n_locks:
+    if len(lockable) < n_locks + gate:
         return None
-    chosen = set(rng.sample(lockable, n_locks))
+    chosen = set(rng.sample(lockable, n_locks + gate))
     locked = [k for k in routes[exit_room] if k in chosen]  # in the order they are met
     colours = rng.sample(list(KEYS), n_locks)
+    if gate:
+        colours.insert(rng.randint(0, n_locks), "G")
     zone = [sum(k in locked for k in route) for route in routes]
 
     joined = {frozenset((h.a, h.b)) for h in halls}
@@ -170,6 +173,12 @@ def _layout(rng: random.Random, tier: int, difficulty: float):
         if not options:
             return None
         canvas.g[halls[k].door[0]][halls[k].door[1]] = colour
+        if colour == "G":
+            options = [r for r in range(count) if zone[r] <= i]
+            rng.shuffle(options)
+            if not any(_exit_switch(canvas, rooms[r], rng, _distances(canvas, player), "S") for r in options):
+                return None
+            continue
         _place(canvas, rooms[rng.choice(options[: (len(options) + 1) // 2])], KEYS[colour], rng)
     for k, hall in enumerate(halls):
         if k not in locked and hall.door and rng.random() < 0.4:
@@ -180,7 +189,7 @@ def _layout(rng: random.Random, tier: int, difficulty: float):
     exit_kind = "switch" if rng.random() < 0.3 and _exit_switch(canvas, rooms[exit_room], rng, dist) else "pad"
     if exit_kind == "pad" and not _exit_pad(canvas, rooms[exit_room], rng, dist):
         return None
-    return canvas, rooms, start, colours, exit_kind
+    return canvas, rooms, start, [c for c in colours if c != "G"], exit_kind, halls
 
 
 def generate_scatter(tier: int, seed: int, difficulty: float = 1.0, combat: float | None = None, extra_ammo: int = 0) -> Level:
@@ -193,7 +202,7 @@ def generate_scatter(tier: int, seed: int, difficulty: float = 1.0, combat: floa
         built = _layout(rng, tier, difficulty)
         if built is None:
             continue
-        canvas, rooms, start, locks, exit_kind = built
+        canvas, rooms, start, locks, exit_kind, _halls = built
         lines = _crop(canvas)
         moves = solve(lines)
         if moves is None or not _all_reachable(lines):

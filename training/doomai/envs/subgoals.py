@@ -18,7 +18,7 @@ from collections import deque
 
 import numpy as np
 
-from doomai.maps.generate import solve_path
+from doomai.maps.generate import climbable, solve_path
 from doomai.maps.grid import CELL
 
 KEY_VITAL = {"b": 8, "y": 9, "r": 10}
@@ -29,13 +29,14 @@ DIRS = ((1, 0), (-1, 0), (0, 1), (0, -1))
 
 
 class Subgoals:
-    def __init__(self, grid: str):
+    def __init__(self, grid: str, heights: list | None = None):
         self.lines = grid.strip("\n").splitlines()
         width = max(len(line) for line in self.lines)
         self.lines = [line.ljust(width, "#") for line in self.lines]
         self.rows = len(self.lines)
+        self.heights = heights
         self.floor_cells = sum(ch not in "#XS" for line in self.lines for ch in line)
-        path = solve_path(self.lines) or []
+        path = solve_path(self.lines, heights) or []
         cells = [(r, c) for r, line in enumerate(self.lines) for c, ch in enumerate(line)]
         self.dest = next((rc for rc in cells if self.lines[rc[0]][rc[1]] == "t"), None)
         self.pads = [rc for rc in cells if self.lines[rc[0]][rc[1]] == "T"]
@@ -72,6 +73,8 @@ class Subgoals:
                     continue
                 ch = self.lines[n[0]][n[1]]
                 if ch in "#XS" or n in closed or (ch == "T" and (r, c) != self.dest):
+                    continue
+                if self.lines[r][c] not in "#XS" and not climbable(self.heights, self.lines, n, (r, c)):
                     continue
                 dist[n] = dist[(r, c)] + 1
                 queue.append(n)

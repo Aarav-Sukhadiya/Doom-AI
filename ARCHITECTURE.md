@@ -129,6 +129,10 @@ branch (`submission/weights/config.json`). Inference takes about 2 ms per decisi
   `compile_grid`). Locks, enemies and items are like the tier's own. They follow their tier's difficulty and enemy level but do not count
   toward it. 2026-12-22-gru-arenas (update 1000) finishes 60% of the tier 5 validation levels and 36% of 70 scattered ones with the same
   contents and time per step: much of its skill is specific to one generator.
+- **Terrain** (`maps/terrain.py`, `--terrain-share`, logged as tier 19): scattered rooms with a floor height for every cell: stairs,
+  platforms, lifts, ledges, gates with a remote switch and uneven rooms, more of them as the tier's level rises. The way to every room
+  can be walked both ways, so a drop is never a trap. Practice only.
+- **Real maps step by step** (`--real-ramp`, `envs/thin.py`): monsters are left out through a small overlay WAD and come back as exits rise.
 - **Critic with the true state** (`critic.py`, `--priv-critic`): the value estimate also reads the way to the next goal, enemies
   left, time used and so on (`shaped.TRUTH`). It is the network's own value plus a correction whose output layer starts at zero, so
   switching it on in a trained run (`--resume`) changes nothing at first. The policy never sees these numbers and gets no gradient from

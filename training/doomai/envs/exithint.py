@@ -24,6 +24,11 @@ locked door, and picking up the key does not change phi (the shaping pays for ge
 the pickup itself). start_points() lists thing positions with their distance to the exit (no keys),
 for practice starts nearer the exit.
 
+With switches=True (--hint-switches) a barrier on the way that only a switch or a walk-over line elsewhere opens works like
+a locked door, and that line like its key: phi runs through the line first, and `held` carries a bit (SWITCH_BIT up)
+for every barrier that has moved since the game began. At most MAX_SWITCHES barriers per map (fewer when it has many
+keys, none on the very largest maps), those on the way out first.
+
 ShapedDoomEnv adds exit_hint * (phi_new - phi_old) / 64 to the reward. None of this reaches the agent.
 """
 
@@ -73,6 +78,12 @@ KEY_THINGS = {13: RED, 38: RED, 5: BLUE, 40: BLUE, 6: YELLOW, 39: YELLOW}
 LOCKED_MANUAL = {26: BLUE, 27: YELLOW, 28: RED, 32: BLUE, 33: RED, 34: YELLOW}  # door sector behind the line
 LOCKED_REMOTE = {99: BLUE, 133: BLUE, 134: RED, 135: RED, 136: YELLOW, 137: YELLOW}  # tagged door sectors
 BOOM_LOCK = {1: RED, 2: BLUE, 3: YELLOW, 4: RED, 5: BLUE, 6: YELLOW, 7: RED | BLUE | YELLOW}
+MAX_SWITCHES = 3  # barriers per map the hint leads to the switch of
+MAX_BITS = 4  # key colours and barriers together: each one doubles the fields to work out, up to 16
+MAX_DETOUR = 4.0  # a way through the switches longer than this (plus one BLOCKED) is a misread map: keep the plain hint
+MAX_POINTS = 8000  # way points above which a map keeps the plain hint: working out its barriers takes too long
+SWITCH_BIT = 8  # first bit after the key colours
+SPOT_ROOM = 24.0  # near_spots: free floor around a spot (the player's radius is 16)
 MULTIPLAYER_ONLY = 16
 SKILL_BIT = {1: 1, 2: 1, 3: 2, 4: 4, 5: 4}  # THINGS flag bit for the skill a thing appears on
 # Pickups and deathmatch starts: their positions are open floor the player fits on. Player starts are left
@@ -88,7 +99,7 @@ def held_colours(key_vitals) -> int:
 
 
 class ExitHint:
-    def __init__(self, wad: str, map_name: str, skill: int = 3):
+    def __init__(self, wad: str, map_name: str, skill: int = 3, switches: bool = False):
         lumps = map_lumps(read_wad(wad), map_name)
         if "LINEDEFS" not in lumps or "TEXTMAP" in lumps or "BEHAVIOR" in lumps:
             raise ValueError("exit hint needs a Doom-format binary map")
@@ -120,6 +131,10 @@ class ExitHint:
                         moving[s] = True
         # Stairs a switch or line builds: the engine finds the steps after the tagged first one as the sector
         # behind a two-sided line whose front is the previous step, with the same floor flat.
+        group = np.zeros(n, np.int64)  # the tag whose switch or walk-over line moves a sector (0: none)
+        for a, b, flags, special, ltag, front, back in lines:
+            if special and ltag and special not in STILL and special not in EXITS:
+                group[tag == ltag] = ltag
         step_after = [[] for _ in range(n)]
         for a, b, flags, special, ltag, front, back in lines:
             if front >= 0 and back >= 0 and front != back:
@@ -132,7 +147,11 @@ class ExitHint:
                     for nxt in step_after[cur]:
                         if not moving[nxt] and flat[nxt] == flat[cur]:
                             moving[nxt] = True
+                            group[nxt] = ltag
                             todo.append(nxt)
+        for a, b, flags, special, ltag, front, back in lines:
+            if back >= 0 and (special in MANUAL_DOORS or (special >= 0x2F80 and not ltag)):
+                group[back] = 0  # opened by hand, right there
 
         pts = [[] for _ in range(n)]
         for a, b, *_rest in lines:
@@ -149,6 +168,11 @@ class ExitHint:
             if floor[dst] - floor[src] > STEP and not (moving[dst] or moving[src]):  # a lift or rising floor carries the player up
                 cost += UNLIKELY
             return cost
+
+        def barrier(src: int, dst: int) -> int:
+            """The tag that has to move before the player can go from src to dst, 0 if none does."""
+            shut = min(ceil[src], ceil[dst]) - max(floor[src], floor[dst]) < HEADROOM or floor[dst] - floor[src] > STEP
+            return int(group[dst] or group[src]) if shut else 0
 
         lock = np.zeros(n, np.int64)  # colour bits needed to enter each sector
         for a, b, flags, special, ltag, front, back in lines:
@@ -223,6 +247,7 @@ class ExitHint:
             cross_in.append([])
             return len(px) - 1
 
+        barriers: dict[tuple[int, int], int] = {}  # (from way point, to way point) -> the tag that has to move first
         teleports = []  # (state on the entry side, destination sector, arrival point or None for the dest thing)
         for i, (a, b, flags, special, ltag, front, back) in enumerate(lines):
             two_sided = front >= 0 and back >= 0 and front != back
@@ -238,6 +263,8 @@ class ExitHint:
                     if not tele:  # crossing a teleport line from the front teleports instead
                         cross_in[k].append((f, extra(front, back, flags)))
                     cross_in[f].append((k, extra(back, front, flags)))
+                    if switches:
+                        barriers.update({pair: t for pair, t in (((f, k), barrier(front, back)), ((k, f), barrier(back, front))) if t})
                 if tele and special in TELEPORTS:
                     for dst in np.flatnonzero(tag == ltag):
                         teleports.append((f, int(dst), None))
@@ -291,6 +318,11 @@ class ExitHint:
         self._vis: dict[int, np.ndarray] = {}
         self._vis_pos = np.zeros(len(px), np.int64)
         self._key_sector: list[int] | None = None
+        self._need: dict[tuple[int, int], int] = {}  # switches: crossings that need a barrier's bit in `held`
+        self.switch_points: list[tuple[int, float, float]] = []  # (bit, x, y) of the lines that open them
+        self.switch_sectors: dict[int, np.ndarray] = {}  # bit -> the sectors that move
+        if barriers and first >= 0 and len(px) <= MAX_POINTS:
+            self._add_switches(barriers, group)
         dist, _ = self._field(RED | BLUE | YELLOW)
         self.dist = dist
         self.ways = self._field(RED | BLUE | YELLOW)[1]
@@ -336,8 +368,8 @@ class ExitHint:
             for e in self.exits[s]:
                 sources[s].append((e[0], e[1], 0.0))
         if self._key_sector is None:
-            self._key_sector = [self._sector_of(x, y) for _c, x, y in self.keys]
-        for (colour, x, y), ks in zip(self.keys, self._key_sector):
+            self._key_sector = [self._sector_of(x, y) for _c, x, y in self.keys + self.switch_points]
+        for (colour, x, y), ks in zip(self.keys + self.switch_points, self._key_sector):
             if colour & held:
                 continue
             rest = self.potential(ks, x, y, held | colour)
@@ -399,6 +431,8 @@ class ExitHint:
             if not allowed[t]:
                 continue  # nobody may enter a sector locked to keys not held
             for v, cost in self._cross_in[u]:
+                if self._need and self._need.get((v, u), 0) & ~held:
+                    continue  # a barrier its switch has not opened yet
                 if d + cost < R[v]:
                     R[v] = d + cost
                     nxt[v] = u
@@ -410,6 +444,113 @@ class ExitHint:
                     heapq.heappush(heap, (d, v))
         return R, nxt
 
+    def _add_switches(self, barriers: dict, group: np.ndarray) -> None:
+        """Choose the barriers that stand on the way out, or on the way to a key or to another barrier's switch, and make
+        each one need its switch. Changes nothing when that leaves no sensible way out."""
+        lines_of: dict[int, list] = {}
+        for a, b, _flags, special, ltag, front, back in self.lines:
+            if special and ltag and front >= 0 and special not in STILL and special not in EXITS and self.connected[front]:
+                mid = (a + b) / 2
+                lines_of.setdefault(int(ltag), []).append((float(mid[0]), float(mid[1]), front))
+
+        def passed(sources: list) -> list[int]:
+            """Tags of the barriers on the shortest way from the start to `sources`, nearest the start first."""
+            R, nxt = self._dijkstra(sources, RED | BLUE | YELLOW)
+            m = self._members[self.locate(*self.start)]
+            m = m[np.isfinite(R[m])]
+            if not len(m):
+                return []
+            u = int(m[np.argmin(np.hypot(self._px[m] - self.start[0], self._py[m] - self.start[1]) + R[m])])
+            out = []
+            while nxt[u] >= 0:
+                t = barriers.get((u, int(nxt[u])), 0)
+                if t in lines_of and t not in out:
+                    out.append(t)
+                u = int(nxt[u])
+            return out
+
+        def at(points: list) -> list:
+            rows = [[] for _ in range(self.n)]
+            for x, y, s in points:
+                rows[s].append((x, y, 0.0))
+            return rows
+
+        limit = min(MAX_SWITCHES, MAX_BITS - len({c for c, _x, _y in self.keys}))
+        found = passed([[(e[0], e[1], 0.0) for e in self.exits[s]] for s in range(self.n)])
+        for _colour, x, y in self.keys:
+            found += [t for t in passed(at([(x, y, self._sector_of(x, y))])) if t not in found]
+        for t in found:  # grows while it runs: a switch may stand behind another barrier
+            if found.index(t) < limit:
+                found += [o for o in passed(at(lines_of[t])) if o not in found]
+        before = self.start_distance()
+        for cache in (self._fields, self._next, self._sources):
+            cache.clear()
+        self._key_sector = None
+        bits = {t: SWITCH_BIT << i for i, t in enumerate(found[:limit])}
+        if not bits:
+            return
+        self._need = {pair: bits[t] for pair, t in barriers.items() if t in bits}
+        self.switch_points = [(bit, x, y) for t, bit in bits.items() for x, y, _s in lines_of[t]]
+        self.switch_sectors = {bit: np.flatnonzero(group == t) for t, bit in bits.items()}
+        after = self.start_distance()
+        if after is None or before is None or after > MAX_DETOUR * before + BLOCKED:
+            self._need, self.switch_points, self.switch_sectors = {}, [], {}
+            self._key_sector = None
+            for cache in (self._fields, self._next, self._sources):
+                cache.clear()
+
+    def _solid(self) -> np.ndarray:
+        """Lines the player cannot simply walk over: walls, impassable lines, high steps and low gaps."""
+        if not hasattr(self, "_solid_mask"):
+            f, b = self._line_side.T
+            fl, ce = self.floor, self.ceil
+            shut = (np.minimum(ce[f], ce[b]) - np.maximum(fl[f], fl[b]) < HEADROOM) | (np.abs(fl[f] - fl[b]) > STEP)
+            self._solid_mask = (f < 0) | (b < 0) | shut | np.array([bool(ln[2] & 1) for ln in self.lines])
+        return self._solid_mask
+
+    def _clear_walk(self, x0: float, y0: float, x1: float, y1: float) -> bool:
+        """Whether the straight walk crosses no one-sided or impassable line (a point on one does not count)."""
+        hard = (self._line_side.min(1) < 0) | np.array([bool(ln[2] & 1) for ln in self.lines])
+        ax, ay, bx, by = self._line_seg[hard].T
+        side = lambda px, py: (bx - ax) * (py - ay) - (by - ay) * (px - ax)  # noqa: E731
+        dx, dy = x1 - x0, y1 - y0
+        a, b = dx * (ay - y0) - dy * (ax - x0), dx * (by - y0) - dy * (bx - x0)
+        return not bool(np.any((side(x0, y0) * side(x1, y1) < -1e-6) & (a * b < -1e-6)))
+
+    def near_spots(self, held: int, low: float, high: float, rng, count: int = 8) -> list[tuple[float, float, float]]:
+        """Up to `count` places (x, y, distance left) on open floor whose way out, holding `held`, is low to high units long:
+        halfway between two way points of a route, with room for the player and, for the first few steps, no wall across it."""
+        self._field(held)
+        R, nxt = self._next[held]
+        ok = np.flatnonzero(np.isfinite(R) & (R <= high) & (nxt >= 0))
+        ok = ok[(self._psec[ok] == self._psec[nxt[ok]]) & self.connected[self._psec[ok]]]
+        solid = self._line_seg[self._solid()]
+        x1, y1, x2, y2 = solid.T
+        dx, dy = x2 - x1, y2 - y1
+        out = []
+        for u in rng.permutation(ok)[:200]:
+            v = int(nxt[u])
+            x, y = (self._px[u] + self._px[v]) / 2, (self._py[u] + self._py[v]) / 2
+            left = float(R[u] + R[v]) / 2
+            s = int(self._psec[u])
+            if not low <= left <= high or self.ceil[s] - self.floor[s] < HEADROOM:
+                continue
+            t = np.clip(((x - x1) * dx + (y - y1) * dy) / np.maximum(dx * dx + dy * dy, 1e-9), 0.0, 1.0)
+            if np.min(np.hypot(x1 + t * dx - x, y1 + t * dy - y), initial=np.inf) < SPOT_ROOM or self.locate(x, y) != s:
+                continue
+            here, clear = (x, y), True
+            for _ in range(8):
+                there = (self._px[v], self._py[v])
+                clear = clear and self._clear_walk(*here, *there)
+                here, v = there, int(nxt[v])
+                if v < 0 or not clear:
+                    break
+            if clear:
+                out.append((float(x), float(y), left))
+                if len(out) >= count:
+                    break
+        return out
+
     def _visible_from(self, sector: int, x: float, y: float) -> np.ndarray:
         """Which way points of `sector` (members order) can be walked to straight from (x, y)."""
         return np.ones(len(self._members[sector]), bool)
@@ -419,7 +560,8 @@ class ExitHint:
         if self.start is None:
             return None
         s = self.locate(*self.start)
-        for held in (0, RED | BLUE | YELLOW):  # with every key if the keys cannot be reached
+        everything = RED | BLUE | YELLOW | sum(self.switch_sectors)
+        for held in (0, everything):  # with every key if the keys cannot be reached
             phi = self.potential(s, *self.start, held) if s >= 0 else None
             if phi is not None:
                 return -phi
