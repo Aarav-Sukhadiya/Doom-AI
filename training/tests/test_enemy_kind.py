@@ -89,7 +89,7 @@ def test_trainer_adds_the_input_to_an_old_run_and_the_agent_gets_it_too(tmp_path
     from doomai.ppo import main
 
     flags = ["--device", "cpu", "--workers", "1", "--envs-per-worker", "1", "--rollout", "32", "--tiers", "1", "--eval-every", "0",
-             "--save-every", "1", "--no-tensorboard", "--epochs", "1", "--max-updates", "1"]
+             "--save-every", "1", "--epochs", "1", "--max-updates", "1"]
     main(["--run", str(tmp_path / "old"), *flags])
     main(["--run", str(tmp_path / "new"), *flags, "--enemy-kind", "--init", str(tmp_path / "old" / "latest.pt")])
     assert json.loads((tmp_path / "new" / "config.json").read_text())["enemy_kind"] is True

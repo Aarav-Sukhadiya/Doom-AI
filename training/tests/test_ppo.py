@@ -141,56 +141,36 @@ def test_each_new_input_branch_starts_as_a_no_op(flag):
         assert torch.equal(u, v)
 
 
-def test_pack_tier_summary_logs_to_tensorboard(tmp_path):
-    """Community-pack games carry a pack (and skill): the summary then breaks results down per pack for the
-    dashboard. Those breakdowns are not scalars; TensorBoard logging must skip them, not crash the run."""
-    from torch.utils.tensorboard import SummaryWriter
-
-    from doomai.ppo import tier_scalars, tier_summary
+def test_tier_summary_breaks_results_down_per_pack_and_skill():
+    from doomai.ppo import tier_summary
 
     game = {"exit": 0.0, "dead": 1.0, "steps": 300, "cap": 2100, "keys": 0.0, "sectors": 8.0, "kills": 2.0, "terms": {"exit_hint": 0.5}}
     hist = [dict(game, pack="scythe", skill=3), dict(game, pack="requiem", skill=4, exit=1.0, dead=0.0)]
     summary = tier_summary(hist)
-    assert isinstance(summary["by_pack"], dict) and isinstance(summary["by_skill"], dict)
-    scalars = tier_scalars(summary)
-    assert "by_pack" not in scalars and "terms" not in scalars and scalars["games"] == 2.0
-    w = SummaryWriter(str(tmp_path))
-    for key, v in scalars.items():
-        w.add_scalar(f"packs/{key}", v, 5)
-    w.close()
+    assert summary["games"] == 2.0 and summary["by_pack"]["requiem"]["exit"] == 1.0 and summary["by_skill"]["3"]["dead"] == 1.0
 
 
 def test_combat_raise_counts_only_games_at_the_current_level():
     """Games still running when a tier's combat level rises finish later at the old, easier level; they must not
     decide the next raise (scratch1 went 0.5 -> 0.6 -> 0.7 in two updates and tier 4 fell from 80% to 33% exits)."""
-    from doomai.ppo import explore_first_step
+    from doomai.ppo import sync_step
 
-    difficulty, combat = [1.0] * 4, [1.0, 1.0, 1.0, 0.6]
+    difficulty, combat = [1.0, 1.0, 1.0, 0.6], [1.0, 1.0, 1.0, 0.6]
     old = [{"exit": 1.0, "combat": 0.5}] * 60
-    assert explore_first_step(old + [{"exit": 1.0, "combat": 0.6}] * 10, 3, difficulty, combat, 0.8, 0.8, 0.1, 50) is None
+    assert sync_step(old + [{"exit": 1.0, "combat": 0.6}] * 10, 3, difficulty, combat, 0.8, 0.1, 50) is None
     assert combat[3] == 0.6
     now = [{"exit": 1.0, "combat": 0.6}] * 45 + [{"exit": 0.0, "combat": 0.6}] * 5
-    assert explore_first_step(old + now, 3, difficulty, combat, 0.8, 0.8, 0.1, 50) == "combat -> 0.7 (exit 0.90)"
+    assert sync_step(old + now, 3, difficulty, combat, 0.8, 0.1, 50) == "layout and combat -> 0.7 (exit 0.90)"
     assert combat[3] == 0.7
     failing = [{"exit": 0.0, "combat": 0.7}] * 50
-    assert explore_first_step(failing, 3, difficulty, combat, 0.8, 0.8, 0.1, 50) == "combat -> 0.65 (exit 0.00)"
+    assert sync_step(failing, 3, difficulty, combat, 0.8, 0.1, 50) == "layout and combat -> 0.65 (exit 0.00)"
     assert combat[3] == 0.65
-
-
-def test_layout_raise_unchanged_by_the_combat_filter():
-    from doomai.ppo import explore_first_step
-
-    difficulty, combat = [0.3, 1.0, 1.0, 1.0], [0.0] * 4
-    games = [{"exit": 1.0, "combat": 0.0}] * 30
-    assert explore_first_step(games[:29], 0, difficulty, combat, 0.8, 0.8, 0.1, 50) is None
-    assert explore_first_step(games, 0, difficulty, combat, 0.8, 0.8, 0.1, 50) == "layout -> 0.4 (exit 1.00, no enemies)"
-    assert difficulty[0] == 0.4 and combat[0] == 0.0
 
 
 def test_curriculum_ignores_quick_exits_until_timeouts_could_have_ended():
     """Right after a resume or a level change the first games to end are quick exits (tier 1 exits end at about a
     third of the tick cap, timeouts at the cap), so judging the first finishers read 86% exits as 100%."""
-    from doomai.ppo import explore_first_step, settled_games
+    from doomai.ppo import sync_step, settled_games
 
     longest = 4.0
     # 86% exit, games start every 0.02 updates from update 100; exits last 1 update, timeouts 4.
@@ -203,8 +183,8 @@ def test_curriculum_ignores_quick_exits_until_timeouts_could_have_ended():
     later = ended_by(112.0)
     sample = settled_games(later, 100.0, 112.0, longest)
     assert len(sample) == 100 and abs(sum(g["exit"] for g in sample) / 100 - 0.86) < 0.03
-    difficulty, combat = [1.0] * 7, [0.0] * 7
-    assert explore_first_step(sample, 0, difficulty, combat, 0.8, 0.9, 0.1, 100) is None and combat[0] == 0.0
+    difficulty, combat = [0.0] * 7, [0.0] * 7
+    assert sync_step(sample, 0, difficulty, combat, 0.9, 0.1, 100) is None and combat[0] == 0.0
 
 
 def test_settled_games_window_rules():

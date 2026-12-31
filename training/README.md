@@ -38,15 +38,18 @@ here; the network code it shares with training lives in `submission/` and traini
 ```bash
 uv sync --group train
 PYTHONPATH=training uv run python -m doomai.train --run myrun --slots --crumbs --map --weapon --space \
-    --fire-mask --entity-range 4 --tiers 1 2 3 4 5 6 7 --tier-weights 1.25 1 1 1 1.25 0.5 0.25 --freedoom-share 0.15 \
-    --hard-share 0.35 --subgoal 0.05 --hours 6
+    --fire-mask --weapon-mask --use-release --true-pose --tiers 1 2 3 4 5 6 7 --ramp --auto-mix --freedoom-share 0.2 \
+    --exit-hint 0.25 --subgoal 0.05 --hours 6
 PYTHONPATH=training uv run python -m doomai.autoship --run myrun --shipped-score 11.4
 PYTHONPATH=training uv run python -m doomai.spec_test --weights runs/myrun/model_u400.pt
 PYTHONPATH=training uv run python -m doomai.final_pick runs/myrun/model_u400.pt runs/myrun/model_u600.pt
 uv run pytest training/tests
 ```
 
-Large real maps (see ARCHITECTURE.md section 3): `--coarse-map --memo --clock --ent-vel --teleport` add inputs
+`--ramp` is the curriculum: every tier starts small and without enemies, both rise together as it wins, and practice moves from the
+easy tiers to the hard ones and then to real maps, easiest first. Without it levels stay at `--start-difficulty`.
+
+Large real maps (see ARCHITECTURE.md section 3): `--coarse-map --memo --clock --ent-vel` add inputs
 (start from an older run with `--init`, which accepts the new branches as missing); `--exit-hint 0.25` pays for
 walking toward the exit through the keys it needs; `--near-exit 0.4` starts that share of real-map games near the
 exit (tier 10). Every real map gets a tick cap sized to its walk from the start to the exit through the keys
@@ -60,7 +63,7 @@ visible enemy as an input (`--init` accepts it on an older run). Background vali
 Playing well on levels from another maker: `--scatter-share 0.4` builds that share of tier 2-7 practice in a second style
 (tier 18, also added to the background validation). By hand: `python -m doomai.evaluate --weights W --scatter 40`, and
 `python -m doomai.watch --tier 18 --seed 2` to look at one. `--priv-critic` lets the value estimate see the true state of the
-game; it can be switched on or off when a run is resumed (`--init` works too, but starts the enemy levels of `--explore-first` at 0
+game; it can be switched on or off when a run is resumed (`--init` works too, but starts the levels of `--ramp` at 0
 unless `--start-combat` is given). `--shot-hit 0.05
 --shot-miss 0.02 --turn-flip 0.02` pay for shots that land and charge for shots that miss and for turning straight back.
 All of these are off by default and have had only a short trial, not a full run.
@@ -83,8 +86,8 @@ practice episodes plays the pool's train split, each map with its own tick cap a
 rebuilt with `python -m doomai.pool.obsidian` (Obsidian built in `~/Tools/obsidian`) and the community packs in
 `DOOM_WADS`; then `python -m doomai.pool.measure` and `python -m doomai.pool.select` redo the selection.
 
-Snapshots, logs, test results and videos go to `runs/`, which is not committed. Progress can be followed in
-TensorBoard (`tensorboard --logdir runs`). `PYTHONPATH=training uv run python -m doomai.sysmon --run myrun` shows
+Snapshots, logs, test results and videos go to `runs/`, which is not committed. Progress is written to
+`runs/NAME/diag.jsonl` and the log, which the dashboard shows. `PYTHONPATH=training uv run python -m doomai.sysmon --run myrun` shows
 where the machine's time and memory go while it trains (`--once` for a single sample).
 
 ## Rules we follow

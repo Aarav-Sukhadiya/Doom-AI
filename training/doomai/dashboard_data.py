@@ -77,7 +77,7 @@ def diag_by_update(run: str) -> dict[int, dict]:
 
 def levels(d: dict) -> dict:
     """Layout level (curriculum difficulty, 0-1) and enemy level (0 none, 1 the tier's normal enemies) of each
-    generated tier in one diag row. Runs without --explore-first log no enemy level: they play normal enemies."""
+    generated tier in one diag row. Runs without --ramp (older ones: --explore-first) log no enemy level: they play normal enemies."""
     diff = d.get("difficulty") or []
     combat = d.get("combat")
     out = {f"t{i + 1}_level": v for i, v in enumerate(diff[:7])}
@@ -200,8 +200,9 @@ def main() -> None:
     progress = {"run": args.run, "training": train, "spec_scores": spec, "real_maps": real, "diag": diag_rows, "diag_latest": diag_latest,
                 "snapshot_every": (run_args.get("save_every") or 20) * 10,
                 "real_skill_p": run_args.get("real_skill_p"),
-                "curriculum": {k: run_args.get(k) for k in ("explore_first", "explore_raise_at", "combat_raise_at",
-                                                             "combat_games", "raise_at", "hard_share")},
+                "curriculum": {k: run_args.get(k) for k in ("ramp", "combat_raise_at", "combat_step", "combat_games",
+                                                             # runs from before 2027-01-01
+                                                             "sync_levels", "explore_first", "explore_raise_at", "raise_at", "hard_share")},
                 "compare": {"run": args.compare, "rows": compare_rows(args.compare, [r["update"] for r in diag_rows]),
                             "last_update": max(diag_by_update(args.compare), default=None)} if args.compare else None}
     tmp = OUT / "progress.json.tmp"

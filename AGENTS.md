@@ -39,7 +39,7 @@ PYTHONPATH=training uv run python -m doomai.package --run NAME --checkpoint mode
 ```
 
 Stop a training run with `touch runs/NAME/STOP`; resume with `--resume runs/NAME/latest.pt` (the `--lr` given then
-applies). `runs/NAME/tier_weights.json` changes the tier mix while it runs. `NOSHIP`, `NOSPEC`, `NOBEST` and
+applies). `runs/NAME/tier_weights.json` changes the tier mix while it runs (ignored with `--ramp`). `NOSHIP`, `NOSPEC`, `NOBEST` and
 `NOFOCUS` in a run folder stop the matching watcher.
 
 ## Where things are set
@@ -76,11 +76,16 @@ applies). `runs/NAME/tier_weights.json` changes the tier mix while it runs. `NOS
   zeros, without a warning.
 - No practice level may require killing enemies to finish it (the user's rule, 2027-01-01): the arenas and fight-to-exit
   gauntlets that did (tiers 16 and 17 in the logs of fight1 and fight2) were removed. Leave their flags out when copying
-  those runs' `args.json`.
+  those runs' `args.json`. Real maps with doors that open only when monsters die are kept out of practice
+  (`realmaps.KILL_GATED`); check a new pack for sectors tagged 666 or 667, then run `python -m doomai.real_order`.
 - Scattered-rooms levels (`--scatter-share`, tier 18) need `looks=level.looks` in `write_grid_wad`; without it they compile
   with one look and whole areas merge into one sector. Areas count far higher on them, so never compare that number across styles.
 - `--priv-critic` checkpoints keep the critic under `"critic"` in `latest.pt`; `--resume` can switch it on or off. `--init` restores
-  only the layout difficulty: with `--explore-first` give `--start-combat`, or practice starts again without enemies.
+  only the layout difficulty: with `--ramp` give `--start-combat` too, or practice starts again at level 0 (a tier starts at the lower of the two).
+- Eleven trainer flags were removed on 2027-01-01, and the trainer refuses them: leave them out when copying an older run's `args.json`.
+  `--explore-first` and `--sync-levels` are now part of `--ramp`; `--raise-at`, `--explore-raise-at`, `--tier-weights`, `--hard-share`,
+  `--teleport`, `--shipped-score` (`autoship` keeps its own), `--no-tensorboard`, `--pipe-obs` and `--no-cuda-graphs` are gone. Without
+  `--ramp` there is no curriculum: levels stay at `--start-difficulty` with normal enemies.
 - `mp.Pool` waits forever if one of its processes is killed, so an `evaluate` or `spec_test` whose workers sit idle is lost: stop it and
   run it again.
 - Near-exit practice starts (`--near-exit`) move the player with the `warp` console command and collect keys by

@@ -309,7 +309,7 @@ def play_worker(tmp_path, monkeypatch, tier, practice):
 
     monkeypatch.setattr(shaped, "ShapedDoomEnv", Short)
     pipe = Pipe([("reset", None)] + [("step", np.zeros((1, 9), np.int8))] * 22 + [("close", None)])
-    worker_main(pipe, 0, 1, [0.8] * 7, [float(t == tier) for t in range(1, 8)], 7, str(tmp_path), {"subgoal": 0.05}, 0.0, 0.0, {}, practice)
+    worker_main(pipe, 0, 1, [0.8] * 7, [float(t == tier) for t in range(1, 8)], 7, str(tmp_path), {"subgoal": 0.05}, 0.0, {}, practice)
     return grids, [s for reply in pipe.sent[1:] for _o, _r, done, s, _f in reply if done]
 
 
@@ -325,8 +325,9 @@ def test_worker_builds_scattered_levels_of_the_drawn_tier(tmp_path, monkeypatch,
 
 def test_worker_builds_the_same_levels_as_before_when_it_is_off(tmp_path, monkeypatch):
     # The first three practice levels, taken from the worker as it was before it knew this style.
+    # (Taken again on 2027-01-01: without --hard-share the worker makes one random draw less per level.)
     grids, _ = play_worker(tmp_path, monkeypatch, 5, {"mechanics_share": 0.3, "scatter_share": 0.0})
-    assert hashlib.sha1("\n\n".join(grids[:3]).encode()).hexdigest()[:12] == "86d51d9380d8"
+    assert hashlib.sha1("\n\n".join(grids[:3]).encode()).hexdigest()[:12] == "ce8f74e84757"
 
 
 def test_practice_uses_training_seeds_and_the_tiers_own_settings(tmp_path, monkeypatch):
@@ -342,7 +343,7 @@ def test_practice_uses_training_seeds_and_the_tiers_own_settings(tmp_path, monke
     monkeypatch.setattr(module, "generate_scatter", recorded)
     pipe = Pipe([("reset", None)] + [("step", np.zeros((4, 9), np.int8))] * 3 + [("close", None)])
     difficulty, combat = [0, 0, 0, 0, 0.5, 0, 0], [0, 0, 0, 0, 0.6, 0, 0]
-    worker_main(pipe, 0, 4, difficulty, [0, 0, 0, 0, 1.0, 0, 0], 7, str(tmp_path), {"subgoal": 0.05}, 0.0, 0.0, {}, {"scatter_share": 1.0, "gauntlet_ammo": 2}, combat)
+    worker_main(pipe, 0, 4, difficulty, [0, 0, 0, 0, 1.0, 0, 0], 7, str(tmp_path), {"subgoal": 0.05}, 0.0, {}, {"scatter_share": 1.0, "gauntlet_ammo": 2}, combat)
     assert len(asked) >= 4 and all(t == 5 and split_of(s) == "train" for t, s, _ in asked)
     assert all(k["combat"] == 0.6 and k["extra_ammo"] == 2 and 0 <= k["difficulty"] <= 1 for *_, k in asked)
     assert np.mean([k["difficulty"] for *_, k in asked]) == pytest.approx(0.5, abs=0.2)
@@ -356,7 +357,7 @@ def test_about_the_asked_share_of_practice_is_scattered(tmp_path, monkeypatch):
     monkeypatch.setattr(module, "generate_scatter", lambda *a, **k: built.append("scatter") or tiny)
     monkeypatch.setattr(g, "generate", lambda *a, **k: built.append("tree") or tiny)
     monkeypatch.setattr(shaped, "ShapedDoomEnv", lambda *a, **k: type("Unplayed", (), {"close": lambda self: None})())
-    worker_main(Pipe([("close", None)]), 0, 400, [1.0] * 7, [0, 0, 0, 0, 1.0, 0, 0], 7, str(tmp_path), {"subgoal": 0.05}, 0.0, 0.0, {}, {"scatter_share": 0.3})
+    worker_main(Pipe([("close", None)]), 0, 400, [1.0] * 7, [0, 0, 0, 0, 1.0, 0, 0], 7, str(tmp_path), {"subgoal": 0.05}, 0.0, {}, {"scatter_share": 0.3})
     assert len(built) == 400 and built.count("scatter") / 400 == pytest.approx(0.3, abs=0.08)
 
 
@@ -474,7 +475,7 @@ def test_the_background_validation_the_trainer_starts_is_one_evaluate_accepts(tm
 
     monkeypatch.setattr(ppo.subprocess, "Popen", Started)
     ppo.main(["--run", str(tmp_path / "run"), "--device", "cpu", "--workers", "1", "--envs-per-worker", "1", "--rollout", "32", "--tiers", "2", "--epochs", "1",
-              "--no-tensorboard", "--max-updates", "1", "--eval-every", "1", "--eval-per-tier", "7", "--scatter-share", "0.5"])
+              "--max-updates", "1", "--eval-every", "1", "--eval-per-tier", "7", "--scatter-share", "0.5"])
     (command,) = commands
     monkeypatch.setattr(sys, "argv", command[command.index("doomai.evaluate") :])
     monkeypatch.setattr(evaluate, "evaluate", lambda *args: asked.append(args) or ({}, []))
@@ -502,10 +503,10 @@ def test_the_watch_tool_shows_the_level_with_its_looks(tmp_path, monkeypatch):
 
 
 def test_trainer_names_the_scattered_practice_row():
-    from doomai.ppo import STAT_TIERS, status_part, tier_label
+    from doomai.ppo import STAT_TIERS, status_part
     from doomai.tiers import SCATTER
 
-    assert SCATTER in STAT_TIERS and tier_label(SCATTER) == "scatter"
+    assert SCATTER in STAT_TIERS
     game = {"exit": 1.0, "dead": 0.0}
     assert status_part(SCATTER, [game], [1.0] * 7, None) == "scatter:exit=1.00/dead=0.00"
 
@@ -520,7 +521,7 @@ def refused(monkeypatch, capsys, tmp_path, *flags):
 
     monkeypatch.setattr(ppo, "Workers", start)
     with pytest.raises(SystemExit):
-        ppo.main(["--run", str(tmp_path / "run"), "--device", "cpu", "--no-tensorboard", "--max-updates", "1", *flags])
+        ppo.main(["--run", str(tmp_path / "run"), "--device", "cpu", "--max-updates", "1", *flags])
     return capsys.readouterr().err
 
 

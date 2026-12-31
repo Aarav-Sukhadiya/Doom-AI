@@ -115,7 +115,7 @@ def test_trainer_runs_saves_and_resumes_with_auto_mix(tmp_path, capsys):
 
     run = tmp_path / "run"
     flags = ["--run", str(run), "--device", "cpu", "--workers", "1", "--envs-per-worker", "2", "--rollout", "32", "--tiers", "1", "5",
-             "--explore-first", "--auto-mix", "--eval-every", "0", "--save-every", "1", "--no-tensorboard", "--epochs", "1"]
+             "--ramp", "--auto-mix", "--eval-every", "0", "--save-every", "1", "--epochs", "1"]
     main([*flags, "--max-updates", "2"])
     ck = torch.load(run / "latest.pt", weights_only=False)
     assert ck["update"] == 2

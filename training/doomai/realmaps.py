@@ -39,6 +39,17 @@ BROKEN = {
     ("av", "MAP30"),
 }
 
+# Doors or walls (sector tags 666 and 667) that the game opens only when certain monsters are dead: never practised on,
+# because no practice level may require killing (AGENTS.md). Left out even where another way round may exist.
+KILL_GATED = {
+    "freedoom1/E1M8", "freedoom2/MAP07", "freedoom2/MAP11", "freedoom2/MAP27", "scythe/MAP07", "d2twid/MAP07", "d2twid/MAP31",
+    "d2reload/MAP07", "d2reload/MAP32", "requiem/MAP07", "av/MAP07", "scythe2/MAP07",
+}
+
+
+def kill_gated(wad: str, map_name: str) -> bool:
+    return f"{Path(wad).stem.lower()}/{map_name}" in KILL_GATED
+
 
 def _lumps(path: Path):
     d = path.read_bytes()
@@ -84,7 +95,24 @@ def catalog() -> list[dict]:
 
 
 def practice_maps() -> list[tuple[str, str]]:
-    return [(r["wad"], r["map"]) for r in catalog() if r["split"] == "train"]
+    return [(r["wad"], r["map"]) for r in catalog() if r["split"] == "train" and not kill_gated(r["wad"], r["map"])]
+
+
+def freedoom_maps(names: list | None = None) -> list[tuple[str, str]]:
+    """The Freedoom practice maps that come with vizdoom, or just those named (MAP01.. Freedoom 2, E1M1.. Freedoom 1)."""
+    import vizdoom
+
+    from doomai.worker import FREEDOOM1_MAPS, FREEDOOM_TRAIN_MAPS
+
+    vz = Path(vizdoom.__file__).parent
+    one, two = str(vz / "freedoom1.wad"), str(vz / "freedoom2.wad")
+    if names:
+        by_name = {**{f"MAP{k:02d}": (two, f"MAP{k:02d}") for k in range(1, 33)}, **{m: (one, m) for m in FREEDOOM1_MAPS}}
+        maps = [by_name[m] for m in names]
+    else:
+        maps = [(two, f"MAP{k:02d}") for k in range(1, FREEDOOM_TRAIN_MAPS + 1)]
+        maps += [(one, m) for m in FREEDOOM1_MAPS] if Path(one).exists() else []
+    return [m for m in maps if not kill_gated(*m)]
 
 
 def test_maps(per_pack: int = 0) -> list[dict]:

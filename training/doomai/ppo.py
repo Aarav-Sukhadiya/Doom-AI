@@ -80,86 +80,11 @@ def status_part(t: int, hist, difficulty, combat) -> str:
     return f"pool{t - POOL_TIER_BASE}:exit={mean('exit'):.2f}/dead={mean('dead'):.2f}"
 
 
-def tier_label(t: int) -> str:
-    named = {SCATTER_TIER: "scatter"}
-    if t in named:
-        return named[t]
-    return f"pool_t{t - POOL_TIER_BASE}" if t > POOL_TIER_BASE else f"tier{t}"
-
-
 def reward_options(args) -> dict:
     """The reward terms the flags change (doomai.envs.shaped.REWARD); the penalties are given as positive numbers."""
     out = {"subgoal": args.subgoal, "exit_hint": args.exit_hint}
     extra = {"shot_hit": args.shot_hit, "shot_miss": -args.shot_miss, "turn_flip": -args.turn_flip}
     return {**out, **{k: v for k, v in extra.items() if v}}
-
-
-KL_BAND = (0.005, 0.03)
-
-GUIDE = """
-# How to read this dashboard
-
-The x-axis of every chart is the **update number**: all games play 128 decisions each, then the
-network learns once. Use the *Relative* horizontal axis for hours. Set smoothing to about 0.8.
-
-Open the **CUSTOM SCALARS** tab. Panels, top to bottom:
-
-1. **Is it winning?** *Validation score* is the most honest curve: every snapshot is scored on the same
-   unseen full-difficulty levels (higher is better; the shipped agent is the bar to beat).
-   *Exit rate* and *practice difficulty* are measured on the practice levels: when the curriculum
-   makes a tier harder its exit rate dips, so read them together. Difficulty rising toward 1.0 is progress.
-2. **How it plays:** deaths (lower is better), keys and doors (higher), areas explored (higher), and
-   *time used*: the share of the time limit each episode takes. Near 1.0 means it runs out of time.
-3. **Is learning healthy?** These should stay inside their bands rather than go up or down:
-   entropy (how random the choices are) steady, about 0.5 to 0.8; KL (how much one update changes the
-   policy) between the two dashed lines; explained variance (how well it predicts its own future
-   reward) between 0.5 and 1.
-4. **Where reward comes from:** the exit should be the largest source; if exploring or killing
-   dominates while exits stay flat, the agent is farming side rewards.
-5. **Speed and stability:** decisions per second; worker restarts and skipped updates should stay flat.
-"""
-
-LAYOUT = {
-    "1 Is it winning?": {
-        "Validation score on fixed unseen levels (higher is better)": ["Multiline", [r"eval/score", r"ref/shipped_score"]],
-        "Validation exit rate per tier (unseen, full difficulty)": ["Multiline", [r"eval/tier\d_exit"]],
-        "Practice exit rate per tier (higher is better)": ["Multiline", [r"tier\d/exit"]],
-        "Practice difficulty per tier (rises as it improves, goal 1.0)": ["Multiline", [r"curriculum/difficulty_t\d"]],
-    },
-    "2 How it plays": {
-        "Deaths per episode (lower is better)": ["Multiline", [r"tier\d/dead"]],
-        "Keys picked up per episode (higher is better)": ["Multiline", [r"tier\d/keys"]],
-        "Doors opened per episode (higher is better)": ["Multiline", [r"tier\d/doors_opened"]],
-        "Areas explored per episode (higher is better)": ["Multiline", [r"tier\d/sectors"]],
-        "Share of time limit used (near 1.0 = running out of time)": ["Multiline", [r"tier\d/time_used"]],
-        "Enemies killed per episode": ["Multiline", [r"tier\d/kills"]],
-    },
-    "3 Is learning healthy? (stay inside the bands)": {
-        "Randomness of choices (entropy)": ["Multiline", [r"ppo/ent$"]],
-        "KL per update (between the dashed band)": ["Multiline", [r"ppo/kl$", r"ref/kl_(low|high)"]],
-        "Explained variance (0.5 to 1 is healthy)": ["Multiline", [r"ppo/explained_variance", r"ref/ev_low"]],
-        "Clip fraction (0.05 to 0.3)": ["Multiline", [r"ppo/clipfrac"]],
-        "Value loss and gradient size": ["Multiline", [r"ppo/vf", r"ppo/grad"]],
-        "Entropy coefficient (self-adjusting)": ["Multiline", [r"ppo/entropy_coef"]],
-    },
-    "4 Where reward comes from": {
-        "Reward per episode by source": ["Multiline", [r"reward_terms/.*"]],
-        "Total reward per episode by tier": ["Multiline", [r"tier\d/return"]],
-    },
-    "5 Speed and stability": {
-        "Decisions per second": ["Multiline", [r"perf/decisions_per_s"]],
-        "Share of time spent playing vs learning": ["Multiline", [r"perf/rollout_share"]],
-        "Worker restarts and skipped updates (should stay flat)": ["Multiline", [r"health/.*"]],
-    },
-}
-
-
-
-class NullWriter:
-    """Stands in for SummaryWriter when TensorBoard is off."""
-
-    def __getattr__(self, name):
-        return lambda *args, **kwargs: None
 
 
 DIAG_EVERY = 10  # updates between rows of runs/<run>/diag.jsonl
@@ -208,12 +133,6 @@ def tier_summary(hist: list) -> dict:
     return out
 
 
-def tier_scalars(summary: dict) -> dict:
-    """The plain numbers of a tier_summary, for TensorBoard: not the reward terms (logged apart) nor the per-pack
-    and per-skill breakdowns (nested dicts, kept for the status file and the dashboard)."""
-    return {k: v for k, v in summary.items() if k != "terms" and not isinstance(v, dict)}
-
-
 def settled_games(games, since: float, now: float, longest: float, window: int = 100) -> list:
     """The curriculum's sample for one tier: the latest `window` games (by start) that started at or after update
     `since` and before `now - longest` (that tier's longest game, see tier_wait). Every game started in that span has
@@ -231,30 +150,44 @@ def tier_wait(tier: int, T: int, headroom: float = 1.25) -> float:
     return min(MAX_EPISODE_TICKS, headroom * TIER_MAX_TICKS.get(tier, MAX_EPISODE_TICKS)) / 4 / T
 
 
-def explore_first_step(hist, i: int, difficulty, combat, explore_raise_at: float, combat_raise_at: float,
-                       combat_step: float, combat_games: int) -> str | None:
-    """Explore-first curriculum for tier i + 1: grow the layout with no enemies (30 games past explore_raise_at),
-    then raise the combat level by combat_step (combat_games past combat_raise_at), or lower it by 0.05 below 15%
-    exits. Changes difficulty/combat in place and returns what changed, or None. The combat rule counts only games
-    played at the current combat level: games already running when it rose finish later at the old, easier level."""
-    if difficulty[i] < 1.0:
-        if len(hist) >= 30:
-            rate = float(np.mean([s["exit"] for s in hist]))
-            if rate > explore_raise_at:
-                difficulty[i] = min(1.0, round(difficulty[i] + 0.1, 2))
-                return f"layout -> {difficulty[i]:g} (exit {rate:.2f}, no enemies)"
-        return None
-    current = [s for s in hist if abs(s.get("combat", 1.0) - combat[i]) < 1e-6]
-    if len(current) < combat_games:
+def sync_step(hist, i: int, difficulty, combat, raise_at: float, step: float, games: int) -> str | None:
+    """--ramp: tier i + 1 has one level that sets both its layout size and its enemies. Up by `step` past
+    raise_at exits, down by 0.05 below 15%, judged on `games` games at the current level: games
+    already running when it rose finish later at the old, easier one. Changes both in place."""
+    level = combat[i]
+    current = [s for s in hist if abs(s.get("combat", 1.0) - level) < 1e-6]
+    if len(current) < games:
         return None
     rate = float(np.mean([s["exit"] for s in current]))
-    if rate > combat_raise_at and combat[i] < 1.0:
-        combat[i] = min(1.0, round(combat[i] + combat_step, 2))
-    elif rate < 0.15 and combat[i] > 0.0:
-        combat[i] = max(0.0, round(combat[i] - 0.05, 2))
+    if rate > raise_at and level < 1.0:
+        level = min(1.0, round(level + step, 2))
+    elif rate < 0.15 and level > 0.0:
+        level = max(0.0, round(level - 0.05, 2))
     else:
         return None
-    return f"combat -> {combat[i]:g} (exit {rate:.2f})"
+    difficulty[i] = combat[i] = level
+    return f"layout and combat -> {level:g} (exit {rate:.2f})"
+
+
+# --ramp: practice weights of tiers 1-7 at the start and once every tier is at full level.
+RAMP_FIRST = (0.35, 0.25, 0.15, 0.10, 0.06, 0.05, 0.04)
+RAMP_LAST = (0.05, 0.07, 0.10, 0.14, 0.22, 0.22, 0.20)
+RAMP_REAL = (0.2, 0.8)  # progress at which real maps first appear, and at which all of them are in at their full share
+
+
+def ramp_progress(tiers: list, difficulty, combat) -> float:
+    """How far practice has come, 0 to 1: the mean level of the practised tiers (the lower of layout and enemies)."""
+    return float(np.mean([min(difficulty[t - 1], combat[t - 1]) for t in tiers]))
+
+
+def ramp_mix(tiers: list, progress: float) -> list:
+    """Practice weights that move from the easy tiers to the hard ones; tiers not practised get 0."""
+    return [(1 - progress) * a + progress * b if t in tiers else 0.0 for t, (a, b) in enumerate(zip(RAMP_FIRST, RAMP_LAST), 1)]
+
+
+def ramp_real(progress: float) -> float:
+    """The share of the real maps' final share (and of the maps themselves) in practice at this progress."""
+    return min(1.0, max(0.0, (progress - RAMP_REAL[0]) / (RAMP_REAL[1] - RAMP_REAL[0])))
 
 
 MASTERED_AT, FORGOTTEN_AT, MASTERED_SHARE = 0.90, 0.85, 0.25
@@ -335,13 +268,13 @@ def branch_scale(net, xt: dict, prev) -> dict:
 
 
 class Workers:
-    def __init__(self, n: int, per: int, difficulty, weights, seed: int, map_dir: str, reward: dict | None = None, hard_share: float = 0.0, freedoom_share: float = 0.0, tracker_cfg: dict | None = None, practice: dict | None = None, combat=None, shm_obs: bool = True):
+    def __init__(self, n: int, per: int, difficulty, weights, seed: int, map_dir: str, reward: dict | None = None, freedoom_share: float = 0.0, tracker_cfg: dict | None = None, practice: dict | None = None, combat=None):
         self.n, self.per = n, per
         self.combat = combat
         self.practice = practice
-        self.shm_obs, self.buffers = shm_obs, [None] * n  # doomai.shmobs: one shared observation block per worker
+        self.buffers = [None] * n  # doomai.shmobs: one shared observation block per worker
         self.tracker_cfg = tracker_cfg or {}
-        self.reward, self.hard_share, self.freedoom_share = reward, hard_share, freedoom_share
+        self.reward, self.freedoom_share = reward, freedoom_share
         self.difficulty, self.weights, self.seed, self.map_dir = difficulty, weights, seed, map_dir
         self.ctx = mp.get_context("forkserver")
         self.ctx.set_forkserver_preload(["doomai.worker"])
@@ -351,7 +284,7 @@ class Workers:
 
     def _start(self, i: int, seed: int) -> None:
         parent, child = self.ctx.Pipe()
-        p = self.ctx.Process(target=worker_main, args=(child, i, self.per, self.difficulty, self.weights, seed, self.map_dir, self.reward, self.hard_share, self.freedoom_share, self.tracker_cfg, self.practice, self.combat), daemon=True)
+        p = self.ctx.Process(target=worker_main, args=(child, i, self.per, self.difficulty, self.weights, seed, self.map_dir, self.reward, self.freedoom_share, self.tracker_cfg, self.practice, self.combat), daemon=True)
         p.start()
         child.close()
         self.remotes[i], self.procs[i] = parent, p
@@ -366,8 +299,6 @@ class Workers:
 
     def _share(self, i: int, sample: dict) -> None:
         """From now on worker i writes its observations into a shared block (doomai.shmobs) shaped like sample."""
-        if not self.shm_obs:
-            return
         from doomai.shmobs import ObsBuffer, spec_of
 
         if self.buffers[i] is None:
@@ -563,7 +494,6 @@ def main(argv=None) -> None:
     p.add_argument("--vf", type=float, default=0.5)
     p.add_argument("--max-grad", type=float, default=0.5)
     p.add_argument("--tiers", type=int, nargs="+", default=[1, 2])
-    p.add_argument("--tier-weights", type=float, nargs="+", default=None)
     p.add_argument("--start-difficulty", type=float, default=0.0)
     p.add_argument("--hours", type=float, default=1.0)
     p.add_argument("--max-updates", type=int, default=0)
@@ -581,30 +511,25 @@ def main(argv=None) -> None:
     p.add_argument("--memo", action="store_true", help="several remembered keys, locked doors and doors, forgotten once used")
     p.add_argument("--clock", action="store_true", help="decisions-since-start input")
     p.add_argument("--ent-vel", action="store_true", help="entity input with unclipped velocities (fast projectiles)")
-    p.add_argument("--teleport", action="store_true", help="clear position memories when the rays show a teleport")
     p.add_argument("--true-pose", action="store_true", help="position memories use the game's true position instead of dead reckoning (not allowed in the competition)")
     p.add_argument("--enemy-kind", action="store_true", help="input with the exact kind of each visible enemy, from the game's true state (the normal input only says melee, hitscan or projectile)")
     p.add_argument("--entity-range", type=float, default=4.0, help="landmark distance cap for entities, in 1024-unit steps (1.0 before main10)")
     p.add_argument("--eval-every", type=int, default=200, help="score a snapshot on validation levels every N updates in the background (0 = off)")
     p.add_argument("--eval-procs", type=int, default=3)
     p.add_argument("--eval-per-tier", type=int, default=40, help="levels per tier in background validation (default 40)")
-    p.add_argument("--shipped-score", type=float, default=0.0, help="validation score of the shipped agent, drawn as a reference line")
     p.add_argument("--subgoal", type=float, default=0.0, help="subgoal shaping scale per grid cell of progress (training only; 0 = off)")
-    p.add_argument("--raise-at", type=float, default=0.6, help="raise a tier's difficulty when its rolling exit rate passes this")
-    p.add_argument("--hard-share", type=float, default=0.0, help="share of practice levels generated at full difficulty")
     p.add_argument("--fire-mask", action="store_true", help="block ATTACK when no enemy is in view (action mask from observation fields)")
     p.add_argument("--freedoom-share", type=float, default=0.0, help="share of practice episodes on real Freedoom maps, Freedoom 2 MAP01-28 and Freedoom 1 (logged as tier 8)")
     p.add_argument("--freedoom-maps", default="", help="comma list of real maps practice may use (MAP01.. from Freedoom 2, E1M1.. from Freedoom 1); empty = all practice maps")
     p.add_argument("--mechanics-share", type=float, default=0.0, help="share of tier 2-4 practice levels with lifts, remote switches and gates, and teleporters")
     p.add_argument("--gauntlet-ammo", type=int, default=0, help="extra ammo pickups added to every tier 5-7 practice level (test levels unchanged)")
     p.add_argument("--weapon-mask", action="store_true", help="allow the next-weapon press only with the fist out and ammo in stock (action mask from vitals)")
-    p.add_argument("--explore-first", action="store_true", help="curriculum: no enemies until a tier's layout is at full size with --explore-raise-at exits, then raise its combat level step by step")
-    p.add_argument("--explore-raise-at", type=float, default=0.8, help="explore-first: raise a tier's layout difficulty (no enemies) when its exit rate passes this")
-    p.add_argument("--combat-raise-at", type=float, default=0.75, help="explore-first: raise a tier's combat level when its exit rate passes this")
-    p.add_argument("--combat-step", type=float, default=0.1, help="explore-first: combat level added per raise")
-    p.add_argument("--combat-games", type=int, default=50, help="explore-first: games at a tier's current combat level needed before it changes")
-    p.add_argument("--start-combat", type=float, nargs=TIER_COUNT, default=None, help="explore-first: per-tier combat levels to start from (also overrides a resumed checkpoint's)")
+    p.add_argument("--combat-raise-at", type=float, default=0.75, help="--ramp: raise a tier's level when its exit rate passes this")
+    p.add_argument("--combat-step", type=float, default=0.1, help="--ramp: added to a tier's level (layout size and enemies) per raise")
+    p.add_argument("--combat-games", type=int, default=50, help="--ramp: games at a tier's current level needed before it changes")
+    p.add_argument("--start-combat", type=float, nargs=TIER_COUNT, default=None, help="--ramp: per-tier enemy levels to start from (also overrides a resumed checkpoint's); a tier starts at the lower of this and its layout level")
     p.add_argument("--scatter-share", type=float, default=0.0, help="share of tier 2-7 practice levels in the second level style, scattered rooms with loops and varied looks (logged as tier 18, also played in background validation); 0 = off")
+    p.add_argument("--ramp", action="store_true", help="the curriculum: each tier starts small and without enemies, and both rise together by --combat-step past --combat-raise-at exits. Practice moves from the easy tiers to the hard ones as those levels rise; real maps (--freedoom-share, --packs, --pool-share) join from progress 0.2, easiest first, and reach their full share at 0.8. Without it levels stay at --start-difficulty with normal enemies, all tiers equally often")
     p.add_argument("--auto-mix", action="store_true", help="cut a tier's practice weight to a quarter while its exit rate at full level is above 90 percent, until it falls below 85")
     p.add_argument("--exit-hint", type=float, default=0.0, help="real maps: reward per 64 units closer to an exit along the map (training only)")
     p.add_argument("--shot-hit", type=float, default=0.0, help="reward for a decision whose shots hurt an enemy (try 0.05; damage dealt already pays about as much)")
@@ -622,10 +547,7 @@ def main(argv=None) -> None:
     p.add_argument("--pool-manifest", default=None, help="pool manifest (default training/doomai/pool/manifest.json)")
     p.add_argument("--eval-pool", type=int, default=0, help="background validation also plays this many maps of the pool's val split (reported separately)")
     p.add_argument("--eval-freedoom", action="store_true", help="background validation also plays held-out Freedoom 2 MAP29, MAP30 and MAP32")
-    p.add_argument("--no-tensorboard", action="store_true", help="write no TensorBoard files (the dashboard uses diag.jsonl)")
-    p.add_argument("--no-cuda-graphs", action="store_true", help="run rollout decisions in eager mode (same results, slower)")
     p.add_argument("--lstm", action="store_true", help="LSTM memory instead of the GRU (config key rnn; needs a fresh start or an LSTM checkpoint)")
-    p.add_argument("--pipe-obs", action="store_true", help="send observations through the worker pipes (pickled) instead of shared memory (same data, slower)")
     args = p.parse_args(argv)
     if args.rollout % args.chunk:
         p.error(f"--rollout ({args.rollout}) must be a multiple of --chunk ({args.chunk})")
@@ -645,18 +567,9 @@ def main(argv=None) -> None:
     run_dir = REPO / "runs" / args.run
     run_dir.mkdir(parents=True, exist_ok=True)
     (run_dir / "args.json").write_text(json.dumps(vars(args), indent=2))
-    if args.no_tensorboard:
-        writer = NullWriter()  # the dashboard reads diag.jsonl and the log instead
-    else:
-        from torch.utils.tensorboard import SummaryWriter
-
-        writer = SummaryWriter(str(run_dir / "tb"))
-        writer.add_custom_scalars(LAYOUT)
-        writer.add_text("guide", GUIDE, 0)
-
     config = {"slots": args.slots, "hidden": 256, "fire_mask": args.fire_mask, "entity_range": args.entity_range, "crumbs": args.crumbs, "map": args.map,
               "weapon": args.weapon, "space": args.space, "use_release": args.use_release, "aim_mask": args.aim_mask,
-              "coarse_map": args.coarse_map, "memo": args.memo, "clock": args.clock, "ent_vel": args.ent_vel, "teleport": args.teleport,
+              "coarse_map": args.coarse_map, "memo": args.memo, "clock": args.clock, "ent_vel": args.ent_vel,
               "true_pose": args.true_pose, "enemy_kind": args.enemy_kind, "weapon_mask": args.weapon_mask, "rnn": "lstm" if args.lstm else "gru"}
     net = (TruthCriticNet if args.priv_critic else DoomNet).from_config(config).to(device)
     if device.type == "cuda":
@@ -681,11 +594,10 @@ def main(argv=None) -> None:
     update, total_steps = 0, 0
     difficulty = mp.Array("d", [args.start_difficulty] * TIER_COUNT, lock=False)
     weights = mp.Array("d", [0.0] * TIER_COUNT, lock=False)
-    # Explore-first: per-tier combat level (0 = no enemies, 1 = normal); None keeps normal enemies everywhere.
-    combat = mp.Array("d", [0.0] * TIER_COUNT, lock=False) if args.explore_first else None
-    tw = args.tier_weights or [1.0] * len(args.tiers)
-    for t, w in zip(args.tiers, tw):
-        weights[t - 1] = w
+    # --ramp: per-tier combat level (0 = no enemies, 1 = normal); None keeps normal enemies everywhere.
+    combat = mp.Array("d", [0.0] * TIER_COUNT, lock=False) if args.ramp else None
+    for t in args.tiers:
+        weights[t - 1] = 1.0
     ret_norm = RunningStd()
     if args.resume:
         ck = torch.load(args.resume, map_location=device, weights_only=False)
@@ -728,20 +640,32 @@ def main(argv=None) -> None:
         for i, c in enumerate(args.start_combat):
             combat[i] = c
         print(f"combat levels set to {list(combat[:])}", flush=True)
+    if combat is not None and difficulty[:] != combat[:]:  # --start-difficulty, --start-combat or a checkpoint from before --ramp
+        difficulty[:] = combat[:] = [min(d, c) for d, c in zip(difficulty[:], combat[:])]
+        print(f"layout and combat levels both set to the lower of the two: {list(combat[:])}", flush=True)
+
+    ramp = None
+    if args.ramp:
+        progress = ramp_progress(args.tiers, difficulty, combat)
+        weights[:] = ramp_mix(args.tiers, progress)
+        ramp = mp.Array("d", [ramp_real(progress)], lock=False)
+    else:
+        print(f"no --ramp: tiers stay at layout {list(difficulty[:])} with normal enemies", flush=True)
 
     map_dir = str(run_dir / "levels")
     Path(map_dir).mkdir(parents=True, exist_ok=True)
     for stale in Path(map_dir).glob("*.wad"):
         stale.unlink(missing_ok=True)
     workers = Workers(args.workers, args.envs_per_worker, difficulty, weights, args.seed * 1000, map_dir,
-                      reward=reward_options(args), hard_share=args.hard_share, freedoom_share=args.freedoom_share,
+                      reward=reward_options(args), freedoom_share=args.freedoom_share,
                       tracker_cfg=config,
                       practice={"mechanics_share": args.mechanics_share, "gauntlet_ammo": args.gauntlet_ammo,
                                 "packs": args.packs, "real_skill_p": args.real_skill_p, "near_exit": args.near_exit,
                                 "freedoom_maps": [m.strip().upper() for m in args.freedoom_maps.split(",") if m.strip()],
                                 "scatter_share": args.scatter_share, "truth": args.priv_critic,
+                                **({"ramp": ramp} if ramp is not None else {}),
                                 **({"pool_share": args.pool_share, "pool_tiers": args.pool_tiers, "pool_exit_hint": args.pool_exit_hint,
-                                    "pool_manifest": args.pool_manifest} if args.pool_share > 0 else {})}, combat=combat, shm_obs=not args.pipe_obs)
+                                    "pool_manifest": args.pool_manifest} if args.pool_share > 0 else {})}, combat=combat)
     W, P = args.workers, args.envs_per_worker
     B, T, L = W * P, args.rollout, args.chunk
     n_chunks = T // L
@@ -755,7 +679,7 @@ def main(argv=None) -> None:
     disc_ret = np.zeros(B, np.float64)
     # Rollout storage (T, B, ...): GPU buffers made on the first decision and overwritten every update.
     rb: dict = {"obs": {}, "h": torch.zeros(n_chunks, B, net.state_size, device=device)}
-    decide = Decide(net, graphs=device.type == "cuda" and not args.no_cuda_graphs)
+    decide = Decide(net, graphs=device.type == "cuda")
     rew_np = np.zeros((T, B), np.float32)
     done_np = np.zeros((T, B), np.float32)
     boot_np = np.zeros((T, B), np.float32)  # gamma * V(last observation) where the tick cap cut an episode
@@ -766,8 +690,7 @@ def main(argv=None) -> None:
     curr_hist = {t: deque(maxlen=5000) for t in judged}
     curr_since = {t: float(update) for t in judged}
     longest = {t: tier_wait(t, T) for t in judged}  # updates a tier's longest game can last
-    recent = deque(maxlen=200)
-    skipped, restarts_total = 0, 0
+    skipped = 0
     start = time.time()
     deadline = start + args.hours * 3600
 
@@ -776,6 +699,7 @@ def main(argv=None) -> None:
         ent_coef = float(state["ent_coef"])
     base_mix, mastered = list(weights[:]), set()  # --auto-mix: the weights asked for, and the tiers cut down from them
     mix_seen = None
+    ramp_shown = None if ramp is None else progress
     evaluator = None
 
     def checkpoint() -> dict:
@@ -794,7 +718,7 @@ def main(argv=None) -> None:
 
     while time.time() < deadline and (not args.max_updates or update < args.max_updates):
         mix_file = run_dir / "tier_weights.json"
-        if mix_file.exists() and mix_file.stat().st_mtime != mix_seen:
+        if ramp is None and mix_file.exists() and mix_file.stat().st_mtime != mix_seen:
             mix_seen = mix_file.stat().st_mtime
             try:
                 mix = json.loads(mix_file.read_text())
@@ -855,7 +779,6 @@ def main(argv=None) -> None:
                     st = r[3]
                     st["return"] = ret_acc[lo + i] + rewards[i]
                     tier_hist[st["tier"]].append(st)
-                    recent.append(st)
                     if st["tier"] in curr_hist:  # ended after t + 1 of this rollout's T decisions
                         if 1.25 * st.get("cap", 0) / T > longest[st["tier"]]:  # cap is in decisions
                             longest[st["tier"]] = 1.25 * st["cap"] / T
@@ -901,7 +824,7 @@ def main(argv=None) -> None:
                     ready = []
                 for conn in wait(list(flying)):
                     w = flying.pop(conn)
-                    restarts_total += collect(w)
+                    collect(w)
                     if step_of[w] < T:
                         ready.append(w)
             x = batch([o for w in range(W) for o in cur_obs[w]])
@@ -913,7 +836,6 @@ def main(argv=None) -> None:
         values = rb["value"]
         dones = torch.from_numpy(done_np).to(device)
         adv, returns = gae(rewards, values, dones, last_value, args.gamma, args.lam)
-        rollout_time = time.time() - t0
 
         obs_b = rb["obs"]
         prev_b, allowed_b = rb["prev"], rb["allowed"]
@@ -977,7 +899,6 @@ def main(argv=None) -> None:
             print(f"update {update}: non-finite loss or gradient, update skipped ({skipped} so far)", flush=True)
             net.load_state_dict(before["model"])
             load_optimizer(opt, before["optimizer"])
-            writer.add_scalar("health/skipped_updates", skipped, update)
             continue
 
         update += 1
@@ -1000,29 +921,24 @@ def main(argv=None) -> None:
                 for n, c in diag["action_share"].items():
                     tot = max(1, sum(c))
                     diag["action_share"][n] = [round(x / tot, 4) for x in c]
-        for tier in args.tiers:
-            hist = tier_hist[tier]
-            if combat is not None:
-                # Explore-first: grow the layout with no enemies at the strict bar, then add combat.
-                games = settled_games(curr_hist[tier], curr_since[tier], update, longest[tier])
-                change = explore_first_step(games, tier - 1, difficulty, combat, args.explore_raise_at,
-                                            args.combat_raise_at, args.combat_step, args.combat_games)
-                if change:
-                    hist.clear()
-                    curr_hist[tier].clear()
-                    curr_since[tier] = float(update)
-                    print(f"update {update}: tier {tier} {change}", flush=True)
-                continue
-            if len(hist) >= 30:
-                rate = float(np.mean([s["exit"] for s in hist]))
-                if rate > args.raise_at and difficulty[tier - 1] < 1.0:
-                    difficulty[tier - 1] = min(1.0, difficulty[tier - 1] + 0.1)
-                    hist.clear()
-                elif rate < 0.15 and difficulty[tier - 1] > 0.0:
-                    difficulty[tier - 1] = max(0.0, difficulty[tier - 1] - 0.05)
-                    hist.clear()
+        for tier in args.tiers if ramp is not None else ():
+            games = settled_games(curr_hist[tier], curr_since[tier], update, longest[tier])
+            change = sync_step(games, tier - 1, difficulty, combat, args.combat_raise_at, args.combat_step, args.combat_games)
+            if change:
+                tier_hist[tier].clear()
+                curr_hist[tier].clear()
+                curr_since[tier] = float(update)
+                print(f"update {update}: tier {tier} {change}", flush=True)
 
         settled = lambda t: settled_games(curr_hist[t], curr_since[t], update, longest[t])  # noqa: E731
+        if ramp is not None:
+            progress = ramp_progress(args.tiers, difficulty, combat)
+            base_mix = ramp_mix(args.tiers, progress)
+            weights[:] = auto_mix(base_mix, {}, mastered)
+            ramp[0] = ramp_real(progress)
+            if abs(progress - ramp_shown) >= 0.05:
+                ramp_shown = progress
+                print(f"update {update}: progress {progress:.2f}, practice mix now {[round(x, 3) for x in weights[:]]}, real maps at {100 * ramp[0]:.0f}% of their share", flush=True)
         if args.auto_mix:
             full = [t for t in args.tiers if difficulty[t - 1] >= 1.0 and (combat is None or combat[t - 1] >= 1.0)]
             rates = {t: float(np.mean([s["exit"] for s in g])) for t in full if len(g := settled(t)) >= 100}
@@ -1036,50 +952,10 @@ def main(argv=None) -> None:
         with torch.no_grad():
             var_ret = returns.var()
             ev = float(1 - (returns - values).var() / var_ret) if var_ret > 0 else 0.0
-        w = writer
-        w.add_scalar("perf/decisions_per_s", sps, update)
-        w.add_scalar("perf/rollout_share", rollout_time / (time.time() - t0), update)
-        w.add_scalar("perf/total_decisions", total_steps, update)
-        for k, v in stats.items():
-            if v:
-                w.add_scalar(f"ppo/{k}", float(np.mean(v)), update)
-        w.add_scalar("ppo/explained_variance", ev, update)
         if update % DIAG_EVERY == 0:
             diag["ev"] = ev
             with open(run_dir / "diag.jsonl", "a") as f:
                 f.write(json.dumps(diag) + "\n")
-            for n, v in diag["head_entropy"].items():
-                w.add_scalar(f"heads/entropy_{n}", v, update)
-            for n, c in diag["action_share"].items():
-                for k, v in enumerate(c):
-                    w.add_scalar(f"actions/{n}_{k}", v, update)
-            for n, v in diag["grad_norm"].items():
-                w.add_scalar(f"grad_norm/{n}", v, update)
-            for n, v in diag["branch_scale"].items():
-                w.add_scalar(f"branch_scale/{n}", v, update)
-        w.add_scalar("ppo/entropy_coef", ent_coef, update)
-        w.add_scalar("ref/kl_low", KL_BAND[0], update)
-        w.add_scalar("ref/kl_high", KL_BAND[1], update)
-        w.add_scalar("ref/ev_low", 0.5, update)
-        w.add_scalar("ppo/return_std", ret_norm.std, update)
-        w.add_scalar("health/worker_restarts", restarts_total, update)
-        for tier in STAT_TIERS:
-            hist = list(tier_hist[tier])
-            if tier <= TIER_COUNT and weights[tier - 1] > 0:
-                w.add_scalar(f"curriculum/difficulty_t{tier}", difficulty[tier - 1], update)
-                if combat is not None:
-                    w.add_scalar(f"curriculum/combat_t{tier}", combat[tier - 1], update)
-            if hist and update % 5 == 0:
-                summary = tier_summary(hist)
-                label = tier_label(tier)
-                for key, v in tier_scalars(summary).items():
-                    w.add_scalar(f"{label}/{key}", v, update)
-                for key, v in summary["terms"].items():
-                    w.add_scalar(f"terms_t{tier}/{key}", v, update)
-                w.add_scalar(f"{label}/time_used", float(np.mean([s["steps"] / max(1.0, s.get("cap", s["steps"])) for s in hist])), update)
-        if recent:
-            for key in recent[-1]["terms"]:
-                w.add_scalar(f"reward_terms/{key}", float(np.mean([s["terms"].get(key, 0.0) for s in recent])), update)
 
         if update % 5 == 0 or update == 1:
             line = " ".join(status_part(t, tier_hist[t], difficulty, combat) for t in STAT_TIERS if tier_hist[t])
@@ -1110,23 +986,11 @@ def main(argv=None) -> None:
             evaluator = None
             if ev_out.exists():
                 summary = json.loads(ev_out.read_text())["summary"]
-                w.add_scalar("eval/score", summary["score"], ev_update)
-                if args.shipped_score:
-                    w.add_scalar("ref/shipped_score", args.shipped_score, ev_update)
-                for tier in range(1, TIER_COUNT + 1):
-                    if f"tier{tier}" in summary:
-                        w.add_scalar(f"eval/tier{tier}_exit", summary[f"tier{tier}"]["exit"], ev_update)
-                if "freedoom2" in summary:
-                    for key in ("exit", "dead", "kills", "sectors", "doors_opened"):
-                        w.add_scalar(f"eval/freedoom_{key}", summary["freedoom2"][key], ev_update)
-                for key in [k for k in summary if k.startswith("pool") or k == "scatter"]:
-                    w.add_scalar(f"eval/{key}_exit", summary[key]["exit"], ev_update)
                 print(f"validation score at update {ev_update}: {summary['score']} (+-{summary['score_noise']})", flush=True)
 
     save_atomic(checkpoint(), run_dir / "latest.pt")
     save_atomic(plain_state(net), run_dir / "model.pt")
     workers.close()
-    writer.close()
     print(f"done: {update} updates, {total_steps} decisions in {(time.time()-start)/60:.1f} min", flush=True)
 
 

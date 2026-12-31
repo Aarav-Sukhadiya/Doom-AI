@@ -69,7 +69,7 @@ flag and the `config` dict in `ppo.py`, and `NEW_BRANCH_PREFIXES` if the name pr
   effect, may be a hidden exception; call the function directly to see it.
 - `--resume` takes the weights, optimizer, counters, curriculum, return scale and entropy coefficient from the
   checkpoint. Every other setting comes from the flags given now, and `args.json` and `config.json` are overwritten,
-  even if loading then fails. A missing input flag fails to load, but a missing mask, `--teleport`, `--gamma` and the
+  even if loading then fails. A missing input flag fails to load, but a missing mask, `--true-pose`, `--ramp`, `--gamma` and the
   like change silently. Copy the flags from the run's `args.json` first (a checkpoint also keeps them under `"args"`),
   including ones left at their default then: defaults have changed.
 - The trainer does not delete `runs/NAME/STOP`; remove it before resuming or the run stops at once.

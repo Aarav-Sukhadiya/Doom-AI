@@ -251,7 +251,7 @@ def test_workers_send_it_with_every_observation_only_when_asked(tmp_path, monkey
 
     monkeypatch.setattr(shaped, "ShapedDoomEnv", Short)
     pipe = Pipe([("reset", None)] + [("step", np.zeros((1, 9), np.int8))] * 12 + [("close", None)])
-    worker_main(pipe, 0, 1, [0.0] * 7, [0, 0, 1.0, 0, 0, 0, 0], 7, str(tmp_path), {"subgoal": 0.05}, 0.0, 0.0, {}, {"truth": True} if on else {})
+    worker_main(pipe, 0, 1, [0.0] * 7, [0, 0, 1.0, 0, 0, 0, 0], 7, str(tmp_path), {"subgoal": 0.05}, 0.0, {}, {"truth": True} if on else {})
     rows = [row for reply in pipe.sent[1:] for row in reply]
     seen = pipe.sent[0] + [r[0] for r in rows] + [r[4] for r in rows if r[4] is not None]
     assert any(r[4] is not None for r in rows) and all(("truth" in o) == on for o in seen)
@@ -268,7 +268,7 @@ def test_trainer_runs_saves_playable_weights_and_resumes(tmp_path, capsys):
 
     run = tmp_path / "run"
     flags = ["--device", "cpu", "--workers", "1", "--envs-per-worker", "2", "--rollout", "32", "--tiers", "2", "5", "--subgoal", "0.05",
-             "--eval-every", "0", "--save-every", "1", "--no-tensorboard", "--epochs", "1"]
+             "--eval-every", "0", "--save-every", "1", "--epochs", "1"]
     new = ["--priv-critic", "--scatter-share", "0.5", "--shot-hit", "0.05", "--shot-miss", "0.02", "--turn-flip", "0.02"]
     main(["--run", str(run), *flags, *new, "--max-updates", "2"])
     ck = torch.load(run / "latest.pt", weights_only=False)
@@ -286,7 +286,7 @@ def test_an_older_run_can_switch_it_on_and_keep_its_adam_state(tmp_path, capsys)
     from doomai.ppo import main
 
     flags = ["--device", "cpu", "--workers", "1", "--envs-per-worker", "1", "--rollout", "32", "--tiers", "2", "--subgoal", "0.05",
-             "--eval-every", "0", "--save-every", "1", "--no-tensorboard", "--epochs", "1", "--max-updates", "1"]
+             "--eval-every", "0", "--save-every", "1", "--epochs", "1", "--max-updates", "1"]
     main(["--run", str(tmp_path / "old"), *flags])
     assert not torch.load(tmp_path / "old" / "latest.pt", weights_only=False).get("critic")
     capsys.readouterr()
@@ -305,7 +305,7 @@ def refused(monkeypatch, capsys, tmp_path, *flags):
 
     monkeypatch.setattr(ppo, "Workers", start)
     with pytest.raises(SystemExit):
-        ppo.main(["--run", str(tmp_path / "run"), "--device", "cpu", "--no-tensorboard", "--max-updates", "1", *flags])
+        ppo.main(["--run", str(tmp_path / "run"), "--device", "cpu", "--max-updates", "1", *flags])
     return capsys.readouterr().err
 
 
@@ -318,7 +318,7 @@ def test_switching_it_off_again_keeps_adam_too(tmp_path, capsys):
 
     # One game, one 32-decision chunk, one epoch: exactly one Adam step per run.
     flags = ["--device", "cpu", "--workers", "1", "--envs-per-worker", "1", "--rollout", "32", "--tiers", "2", "--subgoal", "0.05",
-             "--eval-every", "0", "--save-every", "1", "--no-tensorboard", "--epochs", "1", "--max-updates", "1"]
+             "--eval-every", "0", "--save-every", "1", "--epochs", "1", "--max-updates", "1"]
     main(["--run", str(tmp_path / "on"), *flags, "--priv-critic"])
     capsys.readouterr()
     main(["--run", str(tmp_path / "off"), *flags, "--init", str(tmp_path / "on" / "latest.pt")])
@@ -335,16 +335,16 @@ def test_a_resumed_run_can_switch_it_on_or_off_and_loses_nothing(tmp_path, capsy
 
     run = tmp_path / "run"
     flags = ["--run", str(run), "--device", "cpu", "--workers", "1", "--envs-per-worker", "1", "--rollout", "32", "--tiers", "2", "--subgoal", "0.05",
-             "--explore-first", "--eval-every", "0", "--save-every", "1", "--no-tensorboard", "--epochs", "1"]
+             "--ramp", "--eval-every", "0", "--save-every", "1", "--epochs", "1"]
     main([*flags, *(["--priv-critic"] if before else []), "--max-updates", "1"])
     ck = torch.load(run / "latest.pt", weights_only=False)
-    ck.update(combat=[0.7] * 7, difficulty=[1.0] * 7)
+    ck.update(combat=[0.7] * 7, difficulty=[0.7] * 7)
     torch.save(ck, run / "latest.pt")
     capsys.readouterr()
     main([*flags, *(["--priv-critic"] if after else []), "--max-updates", "2", "--resume", str(run / "latest.pt")])
     now = torch.load(run / "latest.pt", weights_only=False)
     assert bool(now["critic"]) == after and now["update"] == 2 and now["steps"] == 64
-    assert now["combat"] == [0.7] * 7 and now["difficulty"] == [1.0] * 7
+    assert now["combat"] == now["difficulty"] == [0.7] * 7
     playing = len(list(DoomNet().parameters()))
     steps = {k: int(v["step"]) for k, v in now["optimizer"]["state"].items()}
     assert {v for k, v in steps.items() if k < playing} == {2} and {v for k, v in steps.items() if k >= playing} == ({1} if after else set())
@@ -355,16 +355,16 @@ def test_a_checkpoint_from_another_network_is_still_refused(tmp_path):
     from doomai.ppo import main
 
     flags = ["--run", str(tmp_path / "run"), "--device", "cpu", "--workers", "1", "--envs-per-worker", "1", "--rollout", "32", "--tiers", "2", "--subgoal", "0.05",
-             "--eval-every", "0", "--save-every", "1", "--no-tensorboard", "--epochs", "1"]
+             "--eval-every", "0", "--save-every", "1", "--epochs", "1"]
     main([*flags, "--max-updates", "1"])
     with pytest.raises(RuntimeError, match="crumb_"):  # --crumbs was not on: its branch would start untrained without a word
         main([*flags, "--priv-critic", "--crumbs", "--max-updates", "2", "--resume", str(tmp_path / "run" / "latest.pt")])
 
 
-def test_trainer_runs_with_the_critic_on_an_lstm_and_through_pipes(tmp_path, capsys):
+def test_trainer_runs_with_the_critic_on_an_lstm(tmp_path, capsys):
     from doomai.ppo import main
 
     main(["--run", str(tmp_path / "run"), "--device", "cpu", "--workers", "1", "--envs-per-worker", "1", "--rollout", "32", "--tiers", "2", "--subgoal", "0.05",
-          "--eval-every", "0", "--no-tensorboard", "--epochs", "1", "--max-updates", "2", "--priv-critic", "--lstm", "--pipe-obs"])
+          "--eval-every", "0", "--epochs", "1", "--max-updates", "2", "--priv-critic", "--lstm"])
     out = capsys.readouterr().out
     assert "done: 2 updates" in out and "non-finite" not in out and "died" not in out

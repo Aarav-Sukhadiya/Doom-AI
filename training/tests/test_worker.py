@@ -35,7 +35,7 @@ class FakeRemote:
 def run_worker(tmp_path, commands, envs=2, freedoom_share=0.0, practice=None):
     remote = FakeRemote(commands)
     worker_main(remote, 0, envs, [0.0] * 7, [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], 7, str(tmp_path), {"subgoal": 0.05, "exit_hint": 0.25},
-                0.0, freedoom_share, ALL_ON, practice or {})
+                freedoom_share, ALL_ON, practice or {})
     return remote.sent
 
 
@@ -179,7 +179,7 @@ def test_shared_memory_observations_match_the_pipe_exactly(tmp_path, built):
     try:
         remote = ResolvingRemote([("reset", None), ("shm", (buffer.name, spec))] + actions + [("close", None)], buffer)
         worker_main(remote, 0, 2, [0.0] * 7, [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], 7, str(tmp_path / "b"), {"subgoal": 0.05, "exit_hint": 0.25},
-                    0.0, 0.0, ALL_ON, {})
+                    0.0, ALL_ON, {})
         shared = remote.sent
         assert remote.via_shm == 80 and remote.via_pipe == 0  # every step observation of both games came through shared memory
     finally:

@@ -104,7 +104,7 @@ def refused(monkeypatch, capsys, tmp_path, *flags):
 
     monkeypatch.setattr(ppo, "Workers", start)
     with pytest.raises(SystemExit):
-        ppo.main(["--run", str(tmp_path / "run"), "--device", "cpu", "--no-tensorboard", "--max-updates", "1", *flags])
+        ppo.main(["--run", str(tmp_path / "run"), "--device", "cpu", "--max-updates", "1", *flags])
     return capsys.readouterr().err
 
 

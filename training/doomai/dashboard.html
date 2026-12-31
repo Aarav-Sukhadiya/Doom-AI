@@ -426,10 +426,16 @@ function renderMain(p) {
   const xs = diag.map(r => r.update), byU = i => `update ${xs[i]}`;
   const rateOpt = (label, extra = {}) => ({y0: 0, y1: 1, label, yfmt: pct, xname: byU, endLabels: true, ...extra});
   const cur = p.curriculum || {};
-  document.getElementById("gen-level-sub").textContent = cur.explore_first
+  // Runs from before 2027-01-01 grew the layout first (explore_first) or had normal enemies throughout (raise_at).
+  const together = cur.sync_levels || (cur.ramp && cur.explore_first == null);
+  const risesWith = other => `Rises ${cur.combat_step} together with the ${other} once ${cur.combat_games} games pass ${pct(cur.combat_raise_at)} exits; falls 0.05 under 15%`;
+  document.getElementById("gen-level-sub").textContent = together ? `0 smallest, 1 full size. ${risesWith("enemy level")}`
+    : cur.explore_first
     ? `0 smallest, 1 full size. Rises 0.1 when a tier passes ${pct(cur.explore_raise_at)} exits (30 games, no enemies); ${pct(cur.hard_share)} of games play full size anyway`
+    : cur.raise_at == null ? "0 smallest, 1 full size. Fixed: this run has no curriculum (--ramp)"
     : `0 smallest, 1 full size. Rises 0.1 past ${pct(cur.raise_at)} exits, falls 0.05 under 15%`;
-  document.getElementById("gen-combat-sub").textContent = !cur.explore_first ? "No explore-first curriculum: every game has the tier's normal enemies"
+  document.getElementById("gen-combat-sub").textContent = together ? `0 no enemies, 1 the tier's normal enemies. ${risesWith("layout")}`
+    : !cur.explore_first ? "No enemy curriculum: every game has the tier's normal enemies"
     : cur.combat_raise_at > 1 ? "0 no enemies, 1 the tier's normal enemies. Enemies are switched off for this run"
     : `0 no enemies, 1 the tier's normal enemies. Rises 0.1 once the layout is full size and ${cur.combat_games} games pass ${pct(cur.combat_raise_at)} exits; falls 0.05 under 15%`;
   const genSeries = k => GEN.map(t => ({...t, ys: diag.map(r => r[`t${t.t}_${k}`]), ns: diag.map(r => r[`t${t.t}_games`])}));

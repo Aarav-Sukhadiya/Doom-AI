@@ -35,6 +35,7 @@ FREEDOOM_TRAIN_MAPS = 28  # Freedoom 2 MAP01-28; MAP29, 30 and 32 are held out f
 FREEDOOM1_MAPS = [f"E{e}M{m}" for e in range(1, 5) for m in range(1, 10) if f"E{e}M{m}" not in ("E2M8", "E3M8")]  # boss maps: no exit line
 REAL_MAP_SKILLS = (1, 2, 3)
 REAL_MAP_SKILL_P = (0.1, 0.2, 0.7)
+REAL_MAP_SKILL_P_FIRST = (0.6, 0.3, 0.1)  # with --ramp, when real maps first appear: mostly few, weak monsters
 
 
 def start_tracker(tracker: LandmarkTracker, env) -> None:
@@ -46,7 +47,7 @@ def start_tracker(tracker: LandmarkTracker, env) -> None:
     tracker.odo.tic = max(0, int(env.privileged_state()["tic"]) - 1)
 
 
-def worker_main(remote, worker_id: int, envs_per_worker: int, difficulty, weights, seed: int, map_dir: str, reward_cfg: dict | None = None, hard_share: float = 0.0, freedoom_share: float = 0.0, tracker_cfg: dict | None = None, practice: dict | None = None, combat=None):
+def worker_main(remote, worker_id: int, envs_per_worker: int, difficulty, weights, seed: int, map_dir: str, reward_cfg: dict | None = None, freedoom_share: float = 0.0, tracker_cfg: dict | None = None, practice: dict | None = None, combat=None):
     from doomai.envs.shaped import ShapedDoomEnv
     from doomai.maps.generate import generate, seeds_for
     from doomai.maps.grid import write_grid_wad
@@ -67,19 +68,10 @@ def worker_main(remote, worker_id: int, envs_per_worker: int, difficulty, weight
 
     real_maps = []
     if freedoom_share > 0:
-        import vizdoom
+        from doomai.realmaps import freedoom_maps, practice_maps
 
-        vz = Path(vizdoom.__file__).parent
-        real_maps = [(str(vz / "freedoom2.wad"), f"MAP{k:02d}") for k in range(1, FREEDOOM_TRAIN_MAPS + 1)]
-        if (vz / "freedoom1.wad").exists():
-            real_maps += [(str(vz / "freedoom1.wad"), m) for m in FREEDOOM1_MAPS]
-        if practice.get("freedoom_maps"):  # an explicit list overrides the default practice set
-            by_name = {m: (str(vz / "freedoom2.wad"), m) for m in (f"MAP{k:02d}" for k in range(1, 33))}
-            by_name.update({m: (str(vz / "freedoom1.wad"), m) for m in FREEDOOM1_MAPS})
-            real_maps = [by_name[m] for m in practice["freedoom_maps"]]
+        real_maps = freedoom_maps(practice.get("freedoom_maps"))
         if practice.get("packs"):
-            from doomai.realmaps import practice_maps
-
             real_maps += practice_maps()
     skill_p = practice.get("real_skill_p") or REAL_MAP_SKILL_P
     vz_dir = str(Path(__import__("vizdoom").__file__).parent) if real_maps else ""
@@ -90,10 +82,20 @@ def worker_main(remote, worker_id: int, envs_per_worker: int, difficulty, weight
     pool = []
     if pool_share > 0:
         from doomai.pool.manifest import pool_maps
+        from doomai.realmaps import kill_gated
 
         pool = pool_maps(practice.get("pool_split", "train"), practice.get("pool_manifest"), tiers=practice.get("pool_tiers"))
+        pool = [e for e in pool if not kill_gated(e["wad"], e["map"])]
         if not pool:
             print(f"worker {worker_id}: no pool maps on disk for split {practice.get('pool_split', 'train')}; pool practice off", flush=True)
+    # --ramp: a shared number from 0 to 1 that the learner raises as the generated tiers are learned. It scales the share of
+    # real maps, opens them from easy to hard, and moves their skill from easy to the official one.
+    ramp = practice.get("ramp")
+    if ramp is not None:
+        from doomai.real_order import by_hardness, opened, ordered
+
+        real_maps = ordered(real_maps)
+        pool = by_hardness(pool, [(e["route_length"], e["monster_hp"]) for e in pool])
     pool_reward = dict(reward_cfg or {}, exit_hint=float(practice.get("pool_exit_hint", POOL_EXIT_HINT)))
 
     # Share of tier 2-7 practice levels built in the scattered-rooms style (no random draw when off). They follow their
@@ -120,19 +122,22 @@ def worker_main(remote, worker_id: int, envs_per_worker: int, difficulty, weight
         return {"level_enemies": n("zsidckl"), "level_hard": n("ckl"), "level_health": n("hm"), "level_ammo": n("ae"), "level_weapons": n("gn")}
 
     def build(i):
-        if pool and build_rng.random() < pool_share:
-            e = pool[int(build_rng.integers(len(pool)))]
+        scale = 1.0 if ramp is None else float(ramp[0])
+        if pool and build_rng.random() < pool_share * scale:
+            choice = pool if ramp is None else opened(pool, scale)
+            e = choice[int(build_rng.integers(len(choice)))]
             # Pool maps play at the evaluation's skill with the tick cap sized to their scripted walk.
             env = ShapedDoomEnv(e["wad"], e["map"], episode_ticks=int(e["ticks"]), reward=pool_reward)
             env.meta = {"pool_id": e["id"], "pool_tier": float(e["tier"]), "pool_walk": float(e["walk_ticks"])}
             return env, POOL_TIER_BASE + int(e["tier"])
-        if real_maps and build_rng.random() < freedoom_share:
+        if real_maps and build_rng.random() < freedoom_share * scale:
             import doom_env.wrapper as wrapper
 
-            wad, map_name = real_maps[int(build_rng.integers(len(real_maps)))]
+            choice = real_maps if ramp is None else opened(real_maps, scale)
+            wad, map_name = choice[int(build_rng.integers(len(choice)))]
             # Practice only: real maps sometimes on easier skills (fewer, weaker monsters) so the agent
             # lives long enough to learn their layouts. Evaluation always uses the official skill 3.
-            skill = wrapper.SKILL = int(build_rng.choice(REAL_MAP_SKILLS, p=skill_p))
+            skill = wrapper.SKILL = int(build_rng.choice(REAL_MAP_SKILLS, p=[(1 - scale) * a + scale * b for a, b in zip(REAL_MAP_SKILL_P_FIRST, skill_p)]))
             try:
                 env = ShapedDoomEnv(wad, map_name, reward=reward_cfg, auto_ticks=True)  # cap sized to the map (ExitHint.ticks)
             finally:
@@ -142,12 +147,8 @@ def worker_main(remote, worker_id: int, envs_per_worker: int, difficulty, weight
             return env, FREEDOOM_TIER if wad.startswith(vz_dir) else PACK_TIER
         w = np.array(weights[:], np.float64)
         tier = int(build_rng.choice(TIER_COUNT, p=w / w.sum())) + 1
-        if build_rng.random() < hard_share:
-            d = 1.0
-        else:
-            d = float(np.clip(difficulty[tier - 1] + build_rng.normal(0, 0.1), 0.0, 1.0))
-        # Explore-first curriculum: the tier's combat level sets the enemies apart from the layout
-        # (hard_share games get the full layout but the current combat level). None = normal enemies.
+        d = float(np.clip(difficulty[tier - 1] + build_rng.normal(0, 0.1), 0.0, 1.0))
+        # --ramp: the tier's combat level sets the enemies. None = normal enemies.
         c = None if combat is None else round(float(combat[tier - 1]), 2)
         mech = 2 <= tier <= 6 and build_rng.random() < practice.get("mechanics_share", 0.0)
         ammo = int(practice.get("gauntlet_ammo", 0)) if tier in GAUNTLET_TIERS else 0

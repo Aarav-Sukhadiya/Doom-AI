@@ -95,9 +95,9 @@ branch (`submission/weights/config.json`). Inference takes about 2 ms per decisi
   entropy 0.005, gamma 0.998, lambda 0.95, gradient clip 1.0. Returns are scaled by a running standard deviation
   of discounted returns. Workers (`worker.py`) import no PyTorch so they stay small; `train.py` is the launcher.
   Workers hand observations over through shared memory (`shmobs.py`, two slots per worker) and the pipe carries
-  only rewards, ends and stats; `--pipe-obs` sends them pickled instead, with identical data. On the GPU the
+  only rewards, ends and stats. On the GPU the
   network trains in channels-last layout with fused Adam, which change the speed and not the maths (saved weights
-  are plain); rollout decisions replay CUDA graphs (`--no-cuda-graphs` for eager mode).
+  are plain); rollout decisions replay CUDA graphs.
   The learning rate was 2e-4, then 1e-4 and 5e-5 for the last hours (a resumed run uses the `--lr` given).
 - **Levels** (`maps/`): `grid.py` compiles ASCII layouts into UDMF maps with doors, coloured locked doors, keys,
   enemies, items, weapons and both exit kinds. `generate.py` makes tiers 1 to 7 at a difficulty from 0 to 1 (1 combat, 2 rooms, 3 one keycard, 4 two
@@ -110,16 +110,19 @@ branch (`submission/weights/config.json`). Inference takes about 2 ms per decisi
 - **Real-map mechanics** (practice only, `--mechanics-share`): tier 2-6 levels can get a raised room reached by a
   lift, a gate on the route that only a remote switch elsewhere opens, and an exit room reachable only through a
   teleporter, the things Freedoom maps are full of. The spec test reports these levels as their own row.
-- **Curriculum**: per-tier difficulty rises by 0.1 when the recent exit rate passes 0.45 and falls by 0.05 below
-  0.15; 35% of games are forced to full difficulty. `focus.py` shifts the tier mix from spec-test results (the
-  submitted agent was trained with weights 1.25 / 1 / 1 / 1.25 for tiers 1 to 4, before the split into 7 tiers).
-  With `--explore-first` a tier grows its layout with no enemies (over `--explore-raise-at` exits, 30 games), then
-  raises its enemy level by `--combat-step` (over `--combat-raise-at`, `--combat-games` games). Both rules judge only
-  games that started after the tier's last change and at least that tier's longest tick cap ago (`ppo.tier_wait`:
-  about 5 updates for tier 1, 21 for tier 7), so quick exits cannot outnumber timeouts that have not ended yet
-  (`ppo.settled_games`). Hard enemies (chaingunners, cacodemons, lost souls) join from enemy level 0.7 with a quarter of
-  their normal share, rising to all of it at 1.0 (`generate.hard_share`); before 2026-12-22 they all came at once at 0.7.
+- **Curriculum** (`--ramp`): each tier has one level from 0 to 1 that sets both its layout size and its enemies. It starts at 0
+  (small, no enemies), rises by `--combat-step` (0.1) past `--combat-raise-at` exits (75%) over `--combat-games` games, and falls
+  by 0.05 below 15% (`ppo.sync_step`). The rule judges only games that started after the tier's last change and at least that
+  tier's longest tick cap ago (`ppo.tier_wait`: about 5 updates for tier 1, 21 for tier 7), so quick exits cannot outnumber
+  timeouts that have not ended yet (`ppo.settled_games`). Hard enemies (chaingunners, cacodemons, lost souls) join from enemy level
+  0.7 with a quarter of their normal share, rising to all of it at 1.0 (`generate.hard_share`).
   With `--auto-mix` a tier above 90% exits at full level gets a quarter of its practice weight until it falls below 85%.
+- **Easy to hard** (also `--ramp`): progress is the mean level of the practised tiers, 0 to 1. Practice weights move with it from mostly
+  tiers 1 and 2 to mostly tiers 5 to 7 (`ppo.RAMP_FIRST`, `RAMP_LAST`). Real maps join at 0.2 and reach their full share at 0.8,
+  opening from easy to hard (`real_order.py`: walking distance and monster hit points) and moving from skill 1 to skill 3.
+- **Earlier curricula** (removed 2027-01-01): the submitted agent raised only the layout, past 45% exits, with 35% of games at full
+  difficulty, normal enemies and tier weights 1.25 / 1 / 1 / 1.25 for tiers 1 to 4 (before the split into 7); `focus.py` shifts that
+  mix from spec-test results and has no effect with `--ramp`. scratch1 to fight2 grew the layout without enemies first, then added enemies.
 - **Scattered rooms** (`maps/scatter.py`, `--scatter-share`, logged as tier 18): a second level style for tiers 2 to 7. Rooms are
   scattered over the map and joined by the cheapest corridors plus about one extra per four rooms, so there are loops, which
   `generate.py`'s trees never have; every room has its own light, heights and textures (`Level.looks`, drawn by
