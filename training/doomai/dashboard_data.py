@@ -2,7 +2,7 @@
 
     python -m doomai.dashboard_data --run real2
 
-    python -m doomai.dashboard_data --run lstm1 --compare scratch2   # also the Difference tab: lstm1 minus scratch2
+    python -m doomai.dashboard_data --run 2026-12-17-lstm-lr2.5e-4-no-enemies --compare 2026-12-16-gru-7tiers-no-enemies   # also the Difference tab: 2026-12-17-lstm-lr2.5e-4-no-enemies minus 2026-12-16-gru-7tiers-no-enemies
 
 Writes progress.json (everything the page reads) plus training.csv and spec_scores.csv for a quick look elsewhere.
 Every field may be missing early in a run; the page shows a note instead of a chart then.

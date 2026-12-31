@@ -119,7 +119,7 @@ def test_trainer_runs_saves_and_resumes_with_auto_mix(tmp_path, capsys):
     main([*flags, "--max-updates", "2"])
     ck = torch.load(run / "latest.pt", weights_only=False)
     assert ck["update"] == 2
-    ck["arena"] = 0.6  # as in a fight1 checkpoint, from when practice had arenas: ignored
+    ck["arena"] = 0.6  # as in a 2026-12-22-gru-arenas checkpoint, from when practice had arenas: ignored
     torch.save(ck, run / "latest.pt")
     main([*flags, "--max-updates", "3", "--resume", str(run / "latest.pt")])
     assert torch.load(run / "latest.pt", weights_only=False)["update"] == 3

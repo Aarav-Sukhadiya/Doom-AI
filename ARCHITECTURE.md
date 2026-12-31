@@ -122,12 +122,12 @@ branch (`submission/weights/config.json`). Inference takes about 2 ms per decisi
   opening from easy to hard (`real_order.py`: walking distance and monster hit points) and moving from skill 1 to skill 3.
 - **Earlier curricula** (removed 2027-01-01): the submitted agent raised only the layout, past 45% exits, with 35% of games at full
   difficulty, normal enemies and tier weights 1.25 / 1 / 1 / 1.25 for tiers 1 to 4 (before the split into 7); `focus.py` shifts that
-  mix from spec-test results and has no effect with `--ramp`. scratch1 to fight2 grew the layout without enemies first, then added enemies.
+  mix from spec-test results and has no effect with `--ramp`. 2026-12-16-gru-big-map-inputs to 2027-01-01-gru-arenas-kill-to-exit grew the layout without enemies first, then added enemies.
 - **Scattered rooms** (`maps/scatter.py`, `--scatter-share`, logged as tier 18): a second level style for tiers 2 to 7. Rooms are
   scattered over the map and joined by the cheapest corridors plus about one extra per four rooms, so there are loops, which
   `generate.py`'s trees never have; every room has its own light, heights and textures (`Level.looks`, drawn by
   `compile_grid`). Locks, enemies and items are like the tier's own. They follow their tier's difficulty and enemy level but do not count
-  toward it. fight1 (update 1000) finishes 60% of the tier 5 validation levels and 36% of 70 scattered ones with the same
+  toward it. 2026-12-22-gru-arenas (update 1000) finishes 60% of the tier 5 validation levels and 36% of 70 scattered ones with the same
   contents and time per step: much of its skill is specific to one generator.
 - **Critic with the true state** (`critic.py`, `--priv-critic`): the value estimate also reads the way to the next goal, enemies
   left, time used and so on (`shaped.TRUTH`). It is the network's own value plus a correction whose output layer starts at zero, so
@@ -163,7 +163,7 @@ by the critic.
   the final pick), the official tick caps on generated levels, caps sized to each real map (`ExitHint.ticks`) and compute limits, points in the four official categories with tier
   weights 1 to 4 (point values are our estimate). Held-out Freedoom 2 maps and 25 scattered-rooms gauntlets are reported beside it.
 - **Temperature**: the agent can sample its actions less randomly than in training (config key `temperature`, default 1.0;
-  `--temperature` in `package`, `evaluate` and `spec_test`). 0.35 gave fight1 about 3 points more exits over 430 paired levels
+  `--temperature` in `package`, `evaluate` and `spec_test`). 0.35 gave 2026-12-22-gru-arenas about 3 points more exits over 430 paired levels
   (95% range -1 to +8), so it is not proven. Training always samples at 1.
 - **Auto-ship** (`autoship.py`): a snapshot replaces `submission/weights` only if it beats the shipped validation
   score by 0.3, is within 0.5 of the shipped spec score, and `validate.py` passes; then it is committed and pushed.

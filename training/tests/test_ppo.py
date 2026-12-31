@@ -152,7 +152,7 @@ def test_tier_summary_breaks_results_down_per_pack_and_skill():
 
 def test_combat_raise_counts_only_games_at_the_current_level():
     """Games still running when a tier's combat level rises finish later at the old, easier level; they must not
-    decide the next raise (scratch1 went 0.5 -> 0.6 -> 0.7 in two updates and tier 4 fell from 80% to 33% exits)."""
+    decide the next raise (2026-12-16-gru-big-map-inputs went 0.5 -> 0.6 -> 0.7 in two updates and tier 4 fell from 80% to 33% exits)."""
     from doomai.ppo import sync_step
 
     difficulty, combat = [1.0, 1.0, 1.0, 0.6], [1.0, 1.0, 1.0, 0.6]

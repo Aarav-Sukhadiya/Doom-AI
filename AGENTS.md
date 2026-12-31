@@ -75,7 +75,7 @@ applies). `runs/NAME/tier_weights.json` changes the tier mix while it runs (igno
 - `--enemy-kind` (config `enemy_kind`) reads `obs["enemy_name"]` the same way: in a plain `make_env` game the input is all
   zeros, without a warning.
 - No practice level may require killing enemies to finish it (the user's rule, 2027-01-01): the arenas and fight-to-exit
-  gauntlets that did (tiers 16 and 17 in the logs of fight1 and fight2) were removed. Leave their flags out when copying
+  gauntlets that did (tiers 16 and 17 in the logs of 2026-12-22-gru-arenas and 2027-01-01-gru-arenas-kill-to-exit) were removed. Leave their flags out when copying
   those runs' `args.json`. Real maps with doors that open only when monsters die are kept out of practice
   (`realmaps.KILL_GATED`); check a new pack for sectors tagged 666 or 667, then run `python -m doomai.real_order`.
 - Scattered-rooms levels (`--scatter-share`, tier 18) need `looks=level.looks` in `write_grid_wad`; without it they compile

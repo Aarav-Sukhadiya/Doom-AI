@@ -5,7 +5,7 @@ either order, 5 the gauntlet, 6 a bigger gauntlet, 7 the complex gauntlet. Tiers
 official scorer's four categories (docs/EVALUATION.md). Other numbers tag where a game came from:
 8 Freedoom, 9 community packs, 10 real maps started near the exit (practice), 11-14 the curated pool
 (10 + the official category each pool map was labelled with), 15 the spec test's tier 3 row with mechanics,
-16 and 17 are unused: fight1 and fight2 logged kill-to-win practice there, removed since;
+16 and 17 are unused: 2026-12-22-gru-arenas and 2027-01-01-gru-arenas-kill-to-exit logged kill-to-win practice there, removed since;
 18 levels in the second style, scattered
 rooms (doomai.maps.scatter): practice levels of any tier 2-7, and a test row with tier 5's contents.
 

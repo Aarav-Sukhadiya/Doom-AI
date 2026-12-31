@@ -138,7 +138,7 @@ def settled_games(games, since: float, now: float, longest: float, window: int =
     `since` and before `now - longest` (that tier's longest game, see tier_wait). Every game started in that span has
     ended by `now`, so quick exits cannot
     crowd out timeouts, which only end at the tick cap. Judging the first games to finish instead read tier 1 as
-    1.00 exits two updates after a resume while it sat at 0.86 (lstm2, update 335). Times are in updates."""
+    1.00 exits two updates after a resume while it sat at 0.86 (2026-12-17-lstm-lr5e-4-short, update 335). Times are in updates."""
     done = sorted((s for s in games if since <= s["start"] <= now - longest), key=lambda s: s["start"])
     return done[-window:]
 
@@ -196,7 +196,7 @@ MASTERED_AT, FORGOTTEN_AT, MASTERED_SHARE = 0.90, 0.85, 0.25
 def auto_mix(base: list, rates: dict, mastered: set) -> list:
     """Practice weights that keep a mastered tier at a quarter of its base weight. `rates` holds the exit rates of the
     tiers with enough games at full level; a tier joins `mastered` (changed in place) above MASTERED_AT and leaves
-    it below FORGOTTEN_AT. explore1 spent 54% of its late practice on tiers it won 91-98% of the time."""
+    it below FORGOTTEN_AT. 2026-12-13-gru-size-then-enemies spent 54% of its late practice on tiers it won 91-98% of the time."""
     mastered |= {t for t, r in rates.items() if r > MASTERED_AT}
     mastered -= {t for t, r in rates.items() if r < FORGOTTEN_AT}
     return [w * (MASTERED_SHARE if t in mastered else 1.0) for t, w in enumerate(base, 1)]
