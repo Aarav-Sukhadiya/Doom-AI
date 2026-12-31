@@ -53,10 +53,8 @@ exit (tier 10). Every real map gets a tick cap sized to its walk from the start 
 (`ExitHint.ticks`: 2100 + 4 x walking time, 4200-21000; near-exit starts from their own distance; 8400 when no
 route is known), in practice, validation, the spec test and the watch tools alike. There is no fixed real-map cap.
 
-Learning to fight: `--arena-share 0.25` plays that share of practice games in closed arenas won only by killing everything
-(tier 16, with their own level), `--fight-exit-share 0.5` makes the exit pay by the share of enemies killed in that share of
-gauntlet practice (tier 17), `--auto-mix` moves practice off tiers already won over 90% of the time, and `--enemy-kind`
-adds the exact kind of each visible enemy as an input (`--init` accepts it on an older run). Background validation plays
+`--auto-mix` moves practice off tiers already won over 90% of the time, and `--enemy-kind` adds the exact kind of each
+visible enemy as an input (`--init` accepts it on an older run). Background validation plays
 `--eval-per-tier 40` levels per tier and prints its margin of error.
 
 Playing well on levels from another maker: `--scatter-share 0.4` builds that share of tier 2-7 practice in a second style

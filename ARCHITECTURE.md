@@ -120,14 +120,6 @@ branch (`submission/weights/config.json`). Inference takes about 2 ms per decisi
   (`ppo.settled_games`). Hard enemies (chaingunners, cacodemons, lost souls) join from enemy level 0.7 with a quarter of
   their normal share, rising to all of it at 1.0 (`generate.hard_share`); before 2026-12-22 they all came at once at 0.7.
   With `--auto-mix` a tier above 90% exits at full level gets a quarter of its practice weight until it falls below 85%.
-- **Arenas** (`--arena-share`, practice only, logged as tier 16): one closed room without an exit, won by killing
-  everything (`generate.generate_arena`, `ShapedDoomEnv(clear_to_win=True)`), because on the normal tiers running past
-  the enemies pays better than fighting them. Its level rises by 0.1 above 75% cleared and falls by 0.05 below 35%.
-- **Fight-to-exit gauntlets** (`--fight-exit-share`, practice only, logged as tier 17): that share of tier 5-7 practice pays
-  the exit in proportion to the enemies killed, in full from 75% of them (`generate.FIGHT_SHARE`), with clips added so the
-  bullets suffice. Nothing in the observation marks these games, so the habit has to carry over to normal gauntlets; in
-  arenas alone the agent learned to fight but still ran for the exit elsewhere (run fight1). They do not count toward the
-  curriculum or `--auto-mix`.
 - **Scattered rooms** (`maps/scatter.py`, `--scatter-share`, logged as tier 18): a second level style for tiers 2 to 7. Rooms are
   scattered over the map and joined by the cheapest corridors plus about one extra per four rooms, so there are loops, which
   `generate.py`'s trees never have; every room has its own light, heights and textures (`Level.looks`, drawn by

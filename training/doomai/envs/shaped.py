@@ -134,18 +134,11 @@ class SectorLocator:
 
 
 class ShapedDoomEnv(DoomEnv):
-    def __init__(self, *args, reward: dict | None = None, subgoal_grid: str | None = None, auto_ticks: bool = False, clear_to_win: bool = False,
-                 exit_kill_share: float = 0.0, **kwargs):
+    def __init__(self, *args, reward: dict | None = None, subgoal_grid: str | None = None, auto_ticks: bool = False, **kwargs):
         """auto_ticks (real maps): replace episode_ticks with a cap sized to the map's route to the exit
         (ExitHint.ticks, or TICKS_NO_ROUTE when the map has no hint); a practice start near the exit gets a
-        cap sized to the walk left from there. Every real-map caller sets it; there is no fixed real-map cap.
-        clear_to_win (practice arenas): killing every monster ends the game as a win, paid and counted like an exit.
-        exit_kill_share (practice gauntlets): the exit reward grows with the enemies killed and is full from this share of them;
-        leaving with fewer counts as left_early, not as an exit. 0 = every exit pays in full."""
+        cap sized to the walk left from there. Every real-map caller sets it; there is no fixed real-map cap."""
         super().__init__(*args, **kwargs)
-        self.clear_to_win = clear_to_win
-        self._monsters_left = 0
-        self.exit_kill_share = exit_kill_share
         self._monsters = 0
         self.reward_cfg = dict(REWARD, **(reward or {}))
         self._locator: SectorLocator | None = None
@@ -183,17 +176,9 @@ class ShapedDoomEnv(DoomEnv):
         obs = super()._observe(state, first=first)
         obs["pose"] = np.array([self._last_vars[i] for i in POSE_VARS], np.float64)
         obs["enemy_name"] = self._enemy_names(state, obs)
-        if self.clear_to_win:
-            self._monsters_left = sum(o.category == "Monster" for o in state.objects)  # the dead turn into "Gore"
         if first:
             self._monsters = sum(o.category == "Monster" for o in state.objects)
         return obs
-
-    def _exit_credit(self, kills: int) -> float:
-        """Share of the exit reward that leaving now earns: all of it unless exit_kill_share asks for kills first."""
-        if self.exit_kill_share <= 0 or self._monsters == 0:
-            return 1.0
-        return min(1.0, kills / self._monsters / self.exit_kill_share)
 
     def _enemy_names(self, state, obs: dict) -> list[str]:
         """The class name of the monster behind each entity row, "" for other rows, matched by true position."""
@@ -422,9 +407,6 @@ class ShapedDoomEnv(DoomEnv):
 
     def step(self, action):
         obs, _, terminated, truncated, info = super().step(action)
-        if self.clear_to_win and not (terminated or truncated) and self._monsters_left == 0:
-            terminated = self._exit_reached = True
-            info = self._info()
         self.episode_steps += 1
         cfg = self.reward_cfg
         st = self.privileged_state()
@@ -512,9 +494,8 @@ class ShapedDoomEnv(DoomEnv):
                 terms["exit_hint"] = float(np.clip(cfg["exit_hint"] * (phi - self._hint_phi) / CELL, -1.0, 1.0))
             self._hint_phi = phi
         left = max(0.0, 1.0 - st["tic"] / max(1, st["episode_ticks"]))
-        credit = self._exit_credit(st["kills"]) if info["exit_reached"] else 0.0
         if info["exit_reached"]:
-            terms["exit"] = credit * (cfg["exit"] + cfg["exit_health_bonus"] * max(0.0, st["health"]) / 100.0 + cfg["exit_time_bonus"] * left)
+            terms["exit"] = cfg["exit"] + cfg["exit_health_bonus"] * max(0.0, st["health"]) / 100.0 + cfg["exit_time_bonus"] * left
         if st["dead"]:
             terms["death"] = cfg["death"] + cfg["death_early"] * left
 
@@ -553,8 +534,7 @@ class ShapedDoomEnv(DoomEnv):
         if terminated or truncated:
             info["episode_terms"] = dict(self.episode_terms)
             info["episode_stats"] = {
-                "exit": float(credit >= 1.0),
-                "left_early": float(info["exit_reached"] and credit < 1.0),
+                "exit": float(info["exit_reached"]),
                 "dead": float(st["dead"]),
                 "kills": float(st["kills"]),
                 "sectors": float(len(self._sectors_seen - {-1})),

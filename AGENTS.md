@@ -74,9 +74,9 @@ applies). `runs/NAME/tier_weights.json` changes the tier mix while it runs. `NOS
   game (`validate.py`) the tracker falls back to dead reckoning without a warning.
 - `--enemy-kind` (config `enemy_kind`) reads `obs["enemy_name"]` the same way: in a plain `make_env` game the input is all
   zeros, without a warning.
-- Arena games (`--arena-share`, tier 16) have no exit: their "exit" is killing every enemy, so do not average them with
-  the other tiers. Fight-to-exit games (`--fight-exit-share`, tier 17) count an exit only with 75% of the enemies dead;
-  leaving with fewer is `left_early`.
+- No practice level may require killing enemies to finish it (the user's rule, 2027-01-01): the arenas and fight-to-exit
+  gauntlets that did (tiers 16 and 17 in the logs of fight1 and fight2) were removed. Leave their flags out when copying
+  those runs' `args.json`.
 - Scattered-rooms levels (`--scatter-share`, tier 18) need `looks=level.looks` in `write_grid_wad`; without it they compile
   with one look and whole areas merge into one sector. Areas count far higher on them, so never compare that number across styles.
 - `--priv-critic` checkpoints keep the critic under `"critic"` in `latest.pt`; `--resume` can switch it on or off. `--init` restores

@@ -21,12 +21,11 @@ agent never sees it.
 from __future__ import annotations
 
 import hashlib
-import math
 import random
 from collections import deque
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 
-from doomai.tiers import ARENA, SCATTER
+from doomai.tiers import SCATTER
 
 HITSCAN = ["z", "z", "s"]
 MELEE_PROJ = ["i", "i", "d"]
@@ -521,7 +520,7 @@ EXPECTED_LOCKS = {1: (0,), 2: (0,), 3: (1,), 4: (2,), 5: (2,), 6: (2, 3), 7: (2,
 MAX_EPISODE_TICKS = 10500  # no generated level's tick cap is longer
 # Longest tick cap measured per tier: 3150 seeds x layout 0 / 0.5 / 1 x mechanics off / on (tiers 2-6). Sampled, not a
 # bound: the trainer adds headroom and raises its own figure if a longer game turns up.
-TIER_MAX_TICKS = {1: 2200, 2: 4320, 3: 5040, 4: 5480, 5: 6320, 6: 6880, 7: 8480, ARENA: 5120}
+TIER_MAX_TICKS = {1: 2200, 2: 4320, 3: 5040, 4: 5480, 5: 6320, 6: 6880, 7: 8480}
 TICK_FLOOR = {1: 2100, 2: 3150, 3: 4200, 4: 4200, 5: 4200, 6: 5250, 7: 6300}
 
 
@@ -612,55 +611,6 @@ def generate(tier: int, seed: int, difficulty: float = 1.0, mechanics: bool = Fa
             lines = _add_ammo(lines, random.Random(f"ammo-{tag}-{seed}-{difficulty:.3f}"), extra_ammo)
         return Level("\n".join(lines), tier, seed, rng.randrange(0, 360, 45), ticks, exit_kind, locks, steps, ",".join(applied))
     raise RuntimeError(f"could not build a solvable tier {tier} level for seed {seed}")
-
-
-ENEMY_HP = {"z": 20, "s": 30, "i": 60, "d": 150, "c": 70, "k": 400, "l": 100}
-# Enemies of a practice arena at each tenth of its level: (weak, shotgunners or demons, hard). A single hard enemy
-# is met early, next to few others; the last step is about a gauntlet's worth at once.
-ARENA_STEPS = ((1, 0, 0), (2, 0, 0), (1, 1, 0), (0, 1, 1), (2, 0, 1), (1, 1, 1), (0, 2, 1), (1, 1, 2), (0, 2, 2), (1, 2, 2), (1, 2, 3))
-
-
-def generate_arena(seed: int, level: float) -> Level:
-    """Practice only: one closed room with no exit, won by killing everything (ShapedDoomEnv clear_to_win), because on
-    the normal tiers running past the enemies pays better than learning to fight them. `level` in [0, 1] picks
-    the enemies (ARENA_STEPS). The bullets in it can kill everything with half the shots missing."""
-    rng = random.Random(f"arena-{seed}-{level:.2f}")
-    weak, mixed, hard = ARENA_STEPS[int(level * 10 + 1e-6)]
-    enemies = rng.choices(WEAK, k=weak) + rng.choices("sd", k=mixed) + rng.sample(HARD, hard)
-    hp = sum(ENEMY_HP[ch] for ch in enemies)
-    clips = max(2, math.ceil((2 * hp - 500) / 100))  # 50 bullets to start with, 10 a clip, about 10 damage each
-    items = ["a"] * clips + rng.choices(HEALTH, k=1 + hard)
-    while True:
-        canvas = _Canvas(18)
-        w, h = rng.randint(8, 14), rng.randint(8, 14)
-        room = Room(1, 1, w, h)
-        canvas.carve(room)
-        _add_pillars(canvas, room, rng, rng.randint(0, 5))
-        py, px = _place(canvas, room, "P", rng)
-        near = {(yy, xx) for yy, xx in room.cells() if abs(yy - py) + abs(xx - px) < 4}
-        placed = [_place(canvas, room, ch, rng, near) for ch in enemies] + [_place(canvas, room, ch, rng) for ch in items]
-        lines = _crop(canvas)
-        if all(placed) and _all_reachable(lines):
-            break
-    lines = _add_weapons(lines, random.Random(f"weapons-arena-{seed}-{level:.2f}"))
-    return Level("\n".join(lines), ARENA, seed, rng.randrange(0, 360, 45), 1400 + 4 * hp, "clear")
-
-
-FIGHT_SHARE = 0.75  # fight-to-exit practice: share of a level's enemies to kill for the full exit reward
-
-
-def with_fight_ammo(level: Level) -> Level:
-    """Practice only: the level with clips added until its bullets can kill FIGHT_SHARE of its enemies with one shot in
-    five missing (a gauntlet's own ammo often cannot). Everything else stays the same."""
-    hp = sum(level.grid.count(ch) * v for ch, v in ENEMY_HP.items())
-    short = math.ceil((1.25 * FIGHT_SHARE * hp - 500) / 100) - level.grid.count("a")
-    if short <= 0:
-        return level
-    cells = list(level.grid)
-    free = [k for k, ch in enumerate(cells) if ch in ".="]
-    for k in random.Random(f"fight-{level.tier}-{level.seed}").sample(free, min(short, len(free))):
-        cells[k] = "a"
-    return replace(level, grid="".join(cells))
 
 
 def split_of(seed: int) -> str:

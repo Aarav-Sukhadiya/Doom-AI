@@ -38,16 +38,16 @@ from doomnet import split_logits  # noqa: E402
 from doomobs import HEADS, next_use_cooldown  # noqa: E402
 
 from doomai.critic import PREFIX, TruthCriticNet, critic_part, playing_part  # noqa: E402
-from doomai.worker import ARENA_TIER, FIGHT_TIER, FREEDOOM_TIER, NEAR_TIER, PACK_TIER, POOL_TIER_BASE, SCATTER_TIER, TIER_COUNT, worker_main  # noqa: E402
+from doomai.worker import FREEDOOM_TIER, NEAR_TIER, PACK_TIER, POOL_TIER_BASE, SCATTER_TIER, TIER_COUNT, worker_main  # noqa: E402
 
 # Parameter-name prefixes of input branches that --init may add to an older checkpoint (zero-initialised).
 NEW_BRANCH_PREFIXES = ("slot_", "crumb_", "map_", "weapon.", "space_", "clock_", "entv_", "kind_", "critic_")
 
 # Stats tags: generated tiers 1-7, Freedoom 8, community packs 9, real maps started near the exit 10, and the
-# curated pool 11-14 (POOL_TIER_BASE + the official category, 1-4, each pool map was labelled with), arenas 16,
-# fight-to-exit gauntlets 17 and scattered-rooms levels 18.
+# curated pool 11-14 (POOL_TIER_BASE + the official category, 1-4, each pool map was labelled with) and
+# scattered-rooms levels 18.
 POOL_CATEGORIES = 4
-STAT_TIERS = list(range(1, NEAR_TIER + 1)) + [POOL_TIER_BASE + t for t in range(1, POOL_CATEGORIES + 1)] + [ARENA_TIER, FIGHT_TIER, SCATTER_TIER]
+STAT_TIERS = list(range(1, NEAR_TIER + 1)) + [POOL_TIER_BASE + t for t in range(1, POOL_CATEGORIES + 1)] + [SCATTER_TIER]
 from doomai.tiers import OLD_TIER_COUNT  # noqa: E402  (checkpoints from before the 7-tier split: tiers 1-4)
 from doomai.maps.generate import MAX_EPISODE_TICKS, TIER_MAX_TICKS  # noqa: E402
 
@@ -75,17 +75,13 @@ def status_part(t: int, hist, difficulty, combat) -> str:
         return f"packs:exit={mean('exit'):.2f}/areas={mean('sectors'):.0f}/dead={mean('dead'):.2f}"
     if t == NEAR_TIER:
         return f"near:exit={mean('exit'):.2f}/dead={mean('dead'):.2f}"
-    if t == FIGHT_TIER:
-        return f"fight:exit={mean('exit'):.2f}/early={mean('left_early'):.2f}/dead={mean('dead'):.2f}/kills={mean('kills'):.1f}of{mean('level_enemies'):.1f}"
-    if t == ARENA_TIER:
-        return f"arena:clear={mean('exit'):.2f}/dead={mean('dead'):.2f}/l={mean('combat'):.1f}"
     if t == SCATTER_TIER:
         return f"scatter:exit={mean('exit'):.2f}/dead={mean('dead'):.2f}"
     return f"pool{t - POOL_TIER_BASE}:exit={mean('exit'):.2f}/dead={mean('dead'):.2f}"
 
 
 def tier_label(t: int) -> str:
-    named = {ARENA_TIER: "arena", FIGHT_TIER: "fight_exit", SCATTER_TIER: "scatter"}
+    named = {SCATTER_TIER: "scatter"}
     if t in named:
         return named[t]
     return f"pool_t{t - POOL_TIER_BASE}" if t > POOL_TIER_BASE else f"tier{t}"
@@ -176,7 +172,7 @@ def tier_summary(hist: list) -> dict:
     for k in sorted(keys):
         vals = [s[k] for s in hist if k in s]
         out[k] = float(np.mean(vals))
-    out_of_time = lambda s: not s["exit"] and not s["dead"] and not s.get("left_early")  # noqa: E731
+    out_of_time = lambda s: not s["exit"] and not s["dead"]  # noqa: E731
     out["timeout"] = float(np.mean([out_of_time(s) for s in hist]))
     for end in ("dead", "exit"):
         sub = [s for s in hist if s[end]]
@@ -259,21 +255,6 @@ def explore_first_step(hist, i: int, difficulty, combat, explore_raise_at: float
     else:
         return None
     return f"combat -> {combat[i]:g} (exit {rate:.2f})"
-
-
-ARENA_GAMES = 100  # arena games at the current level needed before it changes
-
-
-def arena_step(games: list, level: float) -> float:
-    """The practice arenas' next level: up a tenth above 75% cleared, down half a tenth below 35%, judged on
-    ARENA_GAMES games at the current level."""
-    current = [s for s in games if abs(s["combat"] - level) < 1e-6]
-    if len(current) < ARENA_GAMES:
-        return level
-    rate = float(np.mean([s["exit"] for s in current]))
-    if rate > 0.75:
-        return min(1.0, round(level + 0.1, 2))
-    return max(0.0, round(level - 0.05, 2)) if rate < 0.35 else level
 
 
 MASTERED_AT, FORGOTTEN_AT, MASTERED_SHARE = 0.90, 0.85, 0.25
@@ -623,8 +604,6 @@ def main(argv=None) -> None:
     p.add_argument("--combat-step", type=float, default=0.1, help="explore-first: combat level added per raise")
     p.add_argument("--combat-games", type=int, default=50, help="explore-first: games at a tier's current combat level needed before it changes")
     p.add_argument("--start-combat", type=float, nargs=TIER_COUNT, default=None, help="explore-first: per-tier combat levels to start from (also overrides a resumed checkpoint's)")
-    p.add_argument("--arena-share", type=float, default=0.0, help="share of practice games in closed arenas won only by killing everything, with their own level that rises as they are cleared (logged as tier 16); 0 = off")
-    p.add_argument("--fight-exit-share", type=float, default=0.0, help="share of gauntlet practice (tiers 5-7) where the exit pays in proportion to the enemies killed, in full from 75 percent of them (logged as tier 17); 0 = off")
     p.add_argument("--scatter-share", type=float, default=0.0, help="share of tier 2-7 practice levels in the second level style, scattered rooms with loops and varied looks (logged as tier 18, also played in background validation); 0 = off")
     p.add_argument("--auto-mix", action="store_true", help="cut a tier's practice weight to a quarter while its exit rate at full level is above 90 percent, until it falls below 85")
     p.add_argument("--exit-hint", type=float, default=0.0, help="real maps: reward per 64 units closer to an exit along the map (training only)")
@@ -704,7 +683,6 @@ def main(argv=None) -> None:
     weights = mp.Array("d", [0.0] * TIER_COUNT, lock=False)
     # Explore-first: per-tier combat level (0 = no enemies, 1 = normal); None keeps normal enemies everywhere.
     combat = mp.Array("d", [0.0] * TIER_COUNT, lock=False) if args.explore_first else None
-    arena = mp.Array("d", [0.0], lock=False) if args.arena_share > 0 else None  # the practice arenas' level
     tw = args.tier_weights or [1.0] * len(args.tiers)
     for t, w in zip(args.tiers, tw):
         weights[t - 1] = w
@@ -728,8 +706,6 @@ def main(argv=None) -> None:
             # New tiers start with no enemies and ramp up like the others.
             for i, c in enumerate(widen_tiers(ck.get("combat"), 0.0) or [0.0] * TIER_COUNT):
                 combat[i] = c
-        if arena is not None:
-            arena[0] = ck.get("arena") or 0.0
         ret_norm.mean, ret_norm.var, ret_norm.count = ck["ret_norm"]
         print(f"resumed {args.resume} at update {update}, {total_steps} steps", flush=True)
         if len(ck["difficulty"]) == OLD_TIER_COUNT:
@@ -763,8 +739,7 @@ def main(argv=None) -> None:
                       practice={"mechanics_share": args.mechanics_share, "gauntlet_ammo": args.gauntlet_ammo,
                                 "packs": args.packs, "real_skill_p": args.real_skill_p, "near_exit": args.near_exit,
                                 "freedoom_maps": [m.strip().upper() for m in args.freedoom_maps.split(",") if m.strip()],
-                                "fight_exit_share": args.fight_exit_share, "scatter_share": args.scatter_share, "truth": args.priv_critic,
-                                **({"arena_share": args.arena_share, "arena_level": arena} if arena is not None else {}),
+                                "scatter_share": args.scatter_share, "truth": args.priv_critic,
                                 **({"pool_share": args.pool_share, "pool_tiers": args.pool_tiers, "pool_exit_hint": args.pool_exit_hint,
                                     "pool_manifest": args.pool_manifest} if args.pool_share > 0 else {})}, combat=combat, shm_obs=not args.pipe_obs)
     W, P = args.workers, args.envs_per_worker
@@ -787,7 +762,7 @@ def main(argv=None) -> None:
 
     tier_hist = {t: deque(maxlen=100) for t in STAT_TIERS}
     # Curriculum samples (start update, exit, combat) per generated tier; see settled_games.
-    judged = [*args.tiers, *([ARENA_TIER] if arena is not None else [])]
+    judged = args.tiers
     curr_hist = {t: deque(maxlen=5000) for t in judged}
     curr_since = {t: float(update) for t in judged}
     longest = {t: tier_wait(t, T) for t in judged}  # updates a tier's longest game can last
@@ -812,7 +787,6 @@ def main(argv=None) -> None:
             "steps": total_steps,
             "difficulty": list(difficulty[:]),
             "combat": None if combat is None else list(combat[:]),
-            "arena": None if arena is None else arena[0],
             "ret_norm": (ret_norm.mean, ret_norm.var, ret_norm.count),
             "ent_coef": ent_coef,
             "args": vars(args),
@@ -1021,7 +995,6 @@ def main(argv=None) -> None:
                     "grad_norm": diag_grads, "weight_norm": group_norms(net),
                     "branch_scale": branch_scale(net, *diag_batch),
                     "difficulty": list(difficulty[:]), "combat": None if combat is None else list(combat[:]), "tier_weights": list(weights[:]),
-                    "arena": None if arena is None else arena[0],
                     "tiers": {str(t): tier_summary(list(tier_hist[t])) for t in tier_hist if tier_hist[t]},
                 }
                 for n, c in diag["action_share"].items():
@@ -1050,14 +1023,6 @@ def main(argv=None) -> None:
                     hist.clear()
 
         settled = lambda t: settled_games(curr_hist[t], curr_since[t], update, longest[t])  # noqa: E731
-        if arena is not None:
-            level = arena_step(settled(ARENA_TIER), arena[0])
-            if level != arena[0]:
-                print(f"update {update}: arenas level {arena[0]:g} -> {level:g}", flush=True)
-                arena[0] = level
-                tier_hist[ARENA_TIER].clear()
-                curr_hist[ARENA_TIER].clear()
-                curr_since[ARENA_TIER] = float(update)
         if args.auto_mix:
             full = [t for t in args.tiers if difficulty[t - 1] >= 1.0 and (combat is None or combat[t - 1] >= 1.0)]
             rates = {t: float(np.mean([s["exit"] for s in g])) for t in full if len(g := settled(t)) >= 100}

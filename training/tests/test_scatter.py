@@ -317,7 +317,7 @@ def play_worker(tmp_path, monkeypatch, tier, practice):
 def test_worker_builds_scattered_levels_of_the_drawn_tier(tmp_path, monkeypatch, tier, scattered):
     from doomai.tiers import SCATTER
 
-    _, ends = play_worker(tmp_path, monkeypatch, tier, {"scatter_share": 1.0, "fight_exit_share": 1.0})
+    _, ends = play_worker(tmp_path, monkeypatch, tier, {"scatter_share": 1.0})
     assert ends and all(s["tier"] == (SCATTER if scattered else tier) for s in ends)
     if scattered:
         assert all(s["scatter_tier"] == 5.0 and s["level_enemies"] > 0 and s["sectors"] >= 1 for s in ends)
@@ -325,8 +325,8 @@ def test_worker_builds_scattered_levels_of_the_drawn_tier(tmp_path, monkeypatch,
 
 def test_worker_builds_the_same_levels_as_before_when_it_is_off(tmp_path, monkeypatch):
     # The first three practice levels, taken from the worker as it was before it knew this style.
-    grids, _ = play_worker(tmp_path, monkeypatch, 5, {"fight_exit_share": 0.5, "mechanics_share": 0.3, "scatter_share": 0.0})
-    assert hashlib.sha1("\n\n".join(grids[:3]).encode()).hexdigest()[:12] == "e65527805a8d"
+    grids, _ = play_worker(tmp_path, monkeypatch, 5, {"mechanics_share": 0.3, "scatter_share": 0.0})
+    assert hashlib.sha1("\n\n".join(grids[:3]).encode()).hexdigest()[:12] == "86d51d9380d8"
 
 
 def test_practice_uses_training_seeds_and_the_tiers_own_settings(tmp_path, monkeypatch):

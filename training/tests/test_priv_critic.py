@@ -73,7 +73,7 @@ def test_it_counts_the_enemies_left(tmp_path):
 
 
 def test_without_a_known_route_the_route_part_is_zero(tmp_path):
-    env = game(tmp_path, "######\n#P..z#\n######", subgoal_grid=None, clear_to_win=True)
+    env = game(tmp_path, "######\n#P..z#\n######", subgoal_grid=None)
     t = truth(env)
     env.close()
     assert all(t[k] == 0 for k in shaped.TRUTH if k not in ("explored", "time_used", "health", "enemies_left"))
@@ -330,21 +330,21 @@ def test_switching_it_off_again_keeps_adam_too(tmp_path, capsys):
 
 @pytest.mark.parametrize("before, after", [(False, True), (True, False)])
 def test_a_resumed_run_can_switch_it_on_or_off_and_loses_nothing(tmp_path, capsys, before, after):
-    """--init would restart the enemy and arena levels at 0; --resume keeps the whole curriculum."""
+    """--init would restart the enemy levels at 0; --resume keeps the whole curriculum."""
     from doomai.ppo import main
 
     run = tmp_path / "run"
     flags = ["--run", str(run), "--device", "cpu", "--workers", "1", "--envs-per-worker", "1", "--rollout", "32", "--tiers", "2", "--subgoal", "0.05",
-             "--explore-first", "--arena-share", "0.5", "--eval-every", "0", "--save-every", "1", "--no-tensorboard", "--epochs", "1"]
+             "--explore-first", "--eval-every", "0", "--save-every", "1", "--no-tensorboard", "--epochs", "1"]
     main([*flags, *(["--priv-critic"] if before else []), "--max-updates", "1"])
     ck = torch.load(run / "latest.pt", weights_only=False)
-    ck.update(combat=[0.7] * 7, arena=0.6, difficulty=[1.0] * 7)
+    ck.update(combat=[0.7] * 7, difficulty=[1.0] * 7)
     torch.save(ck, run / "latest.pt")
     capsys.readouterr()
     main([*flags, *(["--priv-critic"] if after else []), "--max-updates", "2", "--resume", str(run / "latest.pt")])
     now = torch.load(run / "latest.pt", weights_only=False)
     assert bool(now["critic"]) == after and now["update"] == 2 and now["steps"] == 64
-    assert now["combat"] == [0.7] * 7 and now["arena"] == 0.6 and now["difficulty"] == [1.0] * 7
+    assert now["combat"] == [0.7] * 7 and now["difficulty"] == [1.0] * 7
     playing = len(list(DoomNet().parameters()))
     steps = {k: int(v["step"]) for k, v in now["optimizer"]["state"].items()}
     assert {v for k, v in steps.items() if k < playing} == {2} and {v for k, v in steps.items() if k >= playing} == ({1} if after else set())
