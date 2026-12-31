@@ -9,11 +9,13 @@ here; the network code it shares with training lives in `submission/` and traini
 | --- | --- |
 | `doomai/maps/grid.py` | Turns a small text drawing of a level into a real DOOM map (UDMF), with doors, coloured locked doors, keys, enemies, items, exits, lifts, teleporters and remote switches with gates. |
 | `doomai/maps/generate.py` | Makes random levels in four tiers: combat rooms, multi-room levels with doors, one key and lock, two keys and locks. Every level is solved by a search before it is used, and seeds are split 80/10/10 into practice, validation and locked test levels. |
+| `doomai/maps/scatter.py` | A second style of random level, for practice and testing: scattered rooms joined by corridors that form loops, each room with its own light, heights and textures. |
 | `doomai/maps/walker.py` | A scripted walker used only by the tests, to prove generated levels can be finished in the real game. |
 | `doomai/envs/shaped.py` | The official environment plus our practice rewards: exit, keys, doors, new areas and ground, kills, pickups, dodging fireballs, and costs for damage, dying, wasted ammo and pressing USE on a door it has no key for. These rewards exist only in training. |
 | `doomai/envs/subgoals.py` | A training-only hint: reward for getting closer to the next key, its door, then the exit, worked out from the level's solution. |
 | `doomai/worker.py` | A game process that plays several practice levels at once. It has no PyTorch, so dozens of them fit in memory. |
 | `doomai/ppo.py` | The learning loop (recurrent PPO): plays, learns, adjusts difficulty per tier, tests itself every 200 updates and saves snapshots. |
+| `doomai/critic.py` | Training only: a value estimate that also sees the true state of the game (`--priv-critic`). |
 | `doomai/train.py` | A small launcher for `ppo.py` that keeps the game processes light. |
 | `doomai/evaluate.py` | Plays a snapshot through the real submitted agent class on validation or test levels and scores it. |
 | `doomai/spec_test.py` | Our copy of the organisers' evaluation: locked test levels in four tiers, the official time and compute limits, points in the four scoring categories. |
@@ -50,6 +52,23 @@ walking toward the exit through the keys it needs; `--near-exit 0.4` starts that
 exit (tier 10). Every real map gets a tick cap sized to its walk from the start to the exit through the keys
 (`ExitHint.ticks`: 2100 + 4 x walking time, 4200-21000; near-exit starts from their own distance; 8400 when no
 route is known), in practice, validation, the spec test and the watch tools alike. There is no fixed real-map cap.
+
+Learning to fight: `--arena-share 0.25` plays that share of practice games in closed arenas won only by killing everything
+(tier 16, with their own level), `--fight-exit-share 0.5` makes the exit pay by the share of enemies killed in that share of
+gauntlet practice (tier 17), `--auto-mix` moves practice off tiers already won over 90% of the time, and `--enemy-kind`
+adds the exact kind of each visible enemy as an input (`--init` accepts it on an older run). Background validation plays
+`--eval-per-tier 40` levels per tier and prints its margin of error.
+
+Playing well on levels from another maker: `--scatter-share 0.4` builds that share of tier 2-7 practice in a second style
+(tier 18, also added to the background validation). By hand: `python -m doomai.evaluate --weights W --scatter 40`, and
+`python -m doomai.watch --tier 18 --seed 2` to look at one. `--priv-critic` lets the value estimate see the true state of the
+game; it can be switched on or off when a run is resumed (`--init` works too, but starts the enemy levels of `--explore-first` at 0
+unless `--start-combat` is given). `--shot-hit 0.05
+--shot-miss 0.02 --turn-flip 0.02` pay for shots that land and charge for shots that miss and for turning straight back.
+All of these are off by default and have had only a short trial, not a full run.
+
+The agent plays with the randomness it was trained with. `--temperature 0.35` makes `evaluate` or `spec_test` (which then needs
+its own `--out-dir`) pick the likelier actions more often, and `package --temperature 0.35` ships it that way.
 
 `--lstm` swaps the GRU memory for an LSTM (config key `rnn`). It changes the network's core, so it needs a fresh run:
 `--init` and `--resume` refuse a GRU checkpoint, and a resumed LSTM run must be given `--lstm` again.

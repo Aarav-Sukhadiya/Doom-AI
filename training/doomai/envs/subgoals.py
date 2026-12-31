@@ -34,6 +34,7 @@ class Subgoals:
         width = max(len(line) for line in self.lines)
         self.lines = [line.ljust(width, "#") for line in self.lines]
         self.rows = len(self.lines)
+        self.floor_cells = sum(ch not in "#XS" for line in self.lines for ch in line)
         path = solve_path(self.lines) or []
         cells = [(r, c) for r, line in enumerate(self.lines) for c, ch in enumerate(line)]
         self.dest = next((rc for rc in cells if self.lines[rc[0]][rc[1]] == "t"), None)
@@ -90,6 +91,23 @@ class Subgoals:
 
     def cell(self, x: float, y: float) -> tuple[int, int]:
         return self.rows - 1 - int(y // CELL), int(x // CELL)
+
+    def way(self, x: float, y: float, vitals: np.ndarray, opened_locks: set[int], ahead: int = 3) -> dict | None:
+        """The current goal from a position: its stage and character, the walk to it in cells, and the points (x, y) `ahead`
+        cells down that walk and at the goal. None where no walk is known."""
+        if not self.stages:
+            return None
+        k = self.stage(vitals, opened_locks)
+        dist, cell = self.dist[k], self.cell(x, y)
+        if cell not in dist:
+            return None
+        ch, goal = self.stages[k]
+        point = lambda rc: ((rc[1] + 0.5) * CELL, (self.rows - 1 - rc[0] + 0.5) * CELL)  # noqa: E731
+        step = cell
+        for _ in range(ahead):
+            nexts = [(step[0] + dr, step[1] + dc) for dr, dc in DIRS] + ([self.dest] if step in self.pads else [])
+            step = next((n for n in nexts if dist.get(n, self.d_max) < dist[step]), step)
+        return {"stage": k, "goal": ch, "cells": dist[cell], "ahead": point(step), "at": point(goal)}
 
     def potential(self, x: float, y: float, vitals: np.ndarray, opened_locks: set[int]) -> float:
         if not self.stages:

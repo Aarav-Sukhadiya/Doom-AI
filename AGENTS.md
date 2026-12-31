@@ -4,25 +4,24 @@ Guide for AI coding agents working in this repository. Read `ARCHITECTURE.md` fo
 
 ## What this is
 
-A DOOM-playing agent for DevForge Track 1. The organisers import `submission/agent.py` (`DoomAgent`) and run it in
-their frozen copy of `env/` on unseen maps. Everything under `training/` builds and tests it.
+A DOOM-playing agent. It was built for DevForge Track 1; the competition is over (December 2026) and this is now a
+hobby project whose goal is the strongest possible player. The competition's rules no longer apply: path-finding, aim
+assist, scripted behaviour and the game's true state are all allowed. `docs/` and the compliance section of
+`README.md` describe the competition and are kept as history.
 
-## Never change
-
-- `env/`, `docs/`, `tests/`, `maps/`, `docker/`, `Dockerfile`, `validate.py`: the organisers' template. The scorer
-  ignores our copies; they must stay identical to the template.
-- The submitted agent must decide only through trained parameters. No path-finding, aimbots (no `atan2` aiming),
-  rule trees or use of `privileged_state()` in `submission/`. Masks from observation fields are allowed.
-- `submission/` must not import from `training/`. It may import only `doomnet`, `doomobs`, `landmarks`, numpy and
-  torch.
+`submission/agent.py` (`DoomAgent`) is the agent; everything under `training/` builds and tests it.
 
 ## Invariants
 
+- `submission/` must not import from `training/`: the game workers import it and must stay small, without PyTorch
+  (`doomobs` and `landmarks` are numpy only).
+- `env/` is the game wrapper every result so far was measured with. Extend it in `ShapedDoomEnv` where possible; a
+  change to `env/` itself can make new scores incomparable with old ones.
 - Trainer and agent parity: both build inputs with `submission/doomobs.observe` and the same `LandmarkTracker`
   settings, and must choose the same actions (`training/tests/test_parity.py`). Change both sides together.
 - New network inputs are residual branches with a zero-initialised output layer, named with a prefix that
   `ppo.py --init` accepts as missing (`NEW_BRANCH_PREFIXES`: `slot_`, `crumb_`, `map_`, `weapon.`, `space_`, `clock_`,
-  `entv_`), and switched on by a config key read in `DoomNet.from_config` and `LandmarkTracker.from_config`.
+  `entv_`, `kind_`), and switched on by a config key read in `DoomNet.from_config` and `LandmarkTracker.from_config`.
 - `submission/weights/config.json` decides which branches the agent builds; weights load with `strict=True`.
 - Weights are stored with Git LFS (`git lfs ls-files` must list `submission/weights/model.pt`).
 - `runs/` is not committed. Snapshots, logs, test results and videos live there.
@@ -32,8 +31,7 @@ their frozen copy of `env/` on unseen maps. Everything under `training/` builds 
 ```bash
 uv sync --group train
 uv run pytest                                             # all tests (template + ours)
-uv run python validate.py                                 # organisers' checks; must pass before any push
-uv run python validate.py --docker --no-gpu --image devforge-doom   # same, inside the official image
+uv run python validate.py                                 # optional: the organisers' old checks (agent loads, plays a map, speed)
 PYTHONPATH=training uv run python -m doomai.train --run NAME ...     # train (flags in training/README.md)
 PYTHONPATH=training uv run python -m doomai.spec_test --weights runs/NAME/model_uN.pt
 PYTHONPATH=training uv run python -m doomai.final_pick --per-tier 100 runs/NAME/model_uA.pt runs/NAME/model_uB.pt
@@ -50,7 +48,7 @@ applies). `runs/NAME/tier_weights.json` changes the tier mix while it runs. `NOS
 | --- | --- |
 | Rewards | `training/doomai/envs/shaped.py`, `REWARD` |
 | PPO and curriculum settings | `training/doomai/ppo.py` arguments |
-| Level tiers, seeds, tick caps | `training/doomai/maps/generate.py`; real maps: `training/doomai/envs/exithint.py`, `ExitHint.ticks` |
+| Level tiers, seeds, tick caps | `training/doomai/maps/generate.py`; scattered rooms: `training/doomai/maps/scatter.py`; real maps: `training/doomai/envs/exithint.py`, `ExitHint.ticks` |
 | Observation encoding, action heads, USE cooldown | `submission/doomobs.py` |
 | Network | `submission/doomnet.py` |
 | Odometry, landmarks, breadcrumbs, level map | `submission/landmarks.py` |
@@ -72,7 +70,19 @@ applies). `runs/NAME/tier_weights.json` changes the tier mix while it runs. `NOS
   the split and build the same levels from the same seeds. Older logs, checkpoints and spec results use the old
   numbers; read them through `tiers.practice_row_now` / `spec_record_now` (the trainer widens old checkpoints itself).
 - Freedoom 2 MAP31 starts the player in a cage it cannot leave.
-- `submission/` may not contain `atan2` anywhere (`test_compliance.py` scans for it), even for preprocessing.
+- `--true-pose` (config `true_pose`) reads `obs["pose"]`, which only `ShapedDoomEnv` adds. In a plain `make_env`
+  game (`validate.py`) the tracker falls back to dead reckoning without a warning.
+- `--enemy-kind` (config `enemy_kind`) reads `obs["enemy_name"]` the same way: in a plain `make_env` game the input is all
+  zeros, without a warning.
+- Arena games (`--arena-share`, tier 16) have no exit: their "exit" is killing every enemy, so do not average them with
+  the other tiers. Fight-to-exit games (`--fight-exit-share`, tier 17) count an exit only with 75% of the enemies dead;
+  leaving with fewer is `left_early`.
+- Scattered-rooms levels (`--scatter-share`, tier 18) need `looks=level.looks` in `write_grid_wad`; without it they compile
+  with one look and whole areas merge into one sector. Areas count far higher on them, so never compare that number across styles.
+- `--priv-critic` checkpoints keep the critic under `"critic"` in `latest.pt`; `--resume` can switch it on or off. `--init` restores
+  only the layout difficulty: with `--explore-first` give `--start-combat`, or practice starts again without enemies.
+- `mp.Pool` waits forever if one of its processes is killed, so an `evaluate` or `spec_test` whose workers sit idle is lost: stop it and
+  run it again.
 - Near-exit practice starts (`--near-exit`) move the player with the `warp` console command and collect keys by
   warping onto them; some keys cannot be collected that way, so the start is chosen from the keys actually held.
   Those games are logged as tier 10 and are not comparable to tiers 8 and 9. Only spots and keys connected to the

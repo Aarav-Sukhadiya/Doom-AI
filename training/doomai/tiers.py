@@ -4,7 +4,10 @@ Generated levels come in seven tiers (doomai.maps.generate): 1 combat, 2 rooms, 
 either order, 5 the gauntlet, 6 a bigger gauntlet, 7 the complex gauntlet. Tiers 1, 2, 3 and 5 stand in for the
 official scorer's four categories (docs/EVALUATION.md). Other numbers tag where a game came from:
 8 Freedoom, 9 community packs, 10 real maps started near the exit (practice), 11-14 the curated pool
-(10 + the official category each pool map was labelled with), 15 the spec test's tier 3 row with mechanics.
+(10 + the official category each pool map was labelled with), 15 the spec test's tier 3 row with mechanics,
+16 practice arenas, won by killing everything (doomai.maps.generate.generate_arena), 17 practice gauntlets where leaving
+pays by the share of enemies killed (doomai.worker, --fight-exit-share), 18 levels in the second style, scattered
+rooms (doomai.maps.scatter): practice levels of any tier 2-7, and a test row with tier 5's contents.
 
 Before the 7-tier split there were four generated tiers; old tier 4 is today's tier 5 and the old "complex
 tier 4" is tier 7. practice_row_now and spec_record_now read records written then in today's numbers.
@@ -19,6 +22,9 @@ PACKS = 9
 NEAR_EXIT = 10
 POOL_BASE = 10
 MECHANICS_ROW = 15
+ARENA = 16
+FIGHT_EXIT = 17
+SCATTER = 18
 
 OLD_TIER_COUNT = 4
 # diag.jsonl practice tiers before the split: 4 gauntlet, 5 Freedoom, 6 complex, 7 packs, 8 near exit.

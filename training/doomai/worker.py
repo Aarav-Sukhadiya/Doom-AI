@@ -21,10 +21,13 @@ sys.path.insert(0, str(REPO / "submission"))
 from doomobs import observe  # noqa: E402
 from landmarks import LandmarkTracker  # noqa: E402
 
+from doomai.tiers import ARENA as ARENA_TIER  # noqa: E402  (practice arenas, won by killing everything)
+from doomai.tiers import FIGHT_EXIT as FIGHT_TIER  # noqa: E402  (practice gauntlets where leaving pays by the enemies killed)
 from doomai.tiers import FREEDOOM as FREEDOOM_TIER  # noqa: E402  (stats tags, see doomai.tiers)
 from doomai.tiers import NEAR_EXIT as NEAR_TIER  # noqa: E402  (real-map games started near the exit, practice only)
 from doomai.tiers import PACKS as PACK_TIER  # noqa: E402  (community map packs, doomai.realmaps)
 from doomai.tiers import POOL_BASE as POOL_TIER_BASE  # noqa: E402  (curated pool maps: 10 + the map's category)
+from doomai.tiers import SCATTER as SCATTER_TIER  # noqa: E402  (levels in the scattered-rooms style)
 from doomai.tiers import TIER_COUNT  # noqa: E402  (generated tiers 1-7)
 
 GAUNTLET_TIERS = (5, 6, 7)  # the gauntlet tiers: --gauntlet-ammo adds ammo to these
@@ -47,8 +50,9 @@ def start_tracker(tracker: LandmarkTracker, env) -> None:
 
 def worker_main(remote, worker_id: int, envs_per_worker: int, difficulty, weights, seed: int, map_dir: str, reward_cfg: dict | None = None, hard_share: float = 0.0, freedoom_share: float = 0.0, tracker_cfg: dict | None = None, practice: dict | None = None, combat=None):
     from doomai.envs.shaped import ShapedDoomEnv
-    from doomai.maps.generate import generate, seeds_for
+    from doomai.maps.generate import FIGHT_SHARE, generate, generate_arena, seeds_for, with_fight_ammo
     from doomai.maps.grid import write_grid_wad
+    from doomai.maps.scatter import SCATTER_TIERS, generate_scatter
 
     from concurrent.futures import ThreadPoolExecutor
 
@@ -94,7 +98,44 @@ def worker_main(remote, worker_id: int, envs_per_worker: int, difficulty, weight
             print(f"worker {worker_id}: no pool maps on disk for split {practice.get('pool_split', 'train')}; pool practice off", flush=True)
     pool_reward = dict(reward_cfg or {}, exit_hint=float(practice.get("pool_exit_hint", POOL_EXIT_HINT)))
 
+    # Practice arenas (off unless practice["arena_share"] > 0; like the pool, no random draw when off).
+    arena_share = float(practice.get("arena_share", 0.0))
+    arena_reward = dict(reward_cfg or {}, exit_hint=0.0)  # nothing to walk to
+
+    # Share of gauntlet practice where leaving pays by the enemies killed (no random draw when off). Nothing in the
+    # observation tells these games apart, so what they teach also applies to normal gauntlets.
+    fight_share = float(practice.get("fight_exit_share", 0.0))
+
+    # Share of tier 2-7 practice levels built in the scattered-rooms style (no random draw when off). They follow their
+    # tier's difficulty and combat level but do not count towards it.
+    scatter_share = float(practice.get("scatter_share", 0.0))
+
+    # The true state of the game beside every observation, for the learner's critic only (doomai.critic).
+    truth = bool(practice.get("truth", False))
+
+    def look(i, obs, action):
+        out = observe(obs, trackers[i], action)
+        if truth:
+            out["truth"] = envs[i].true_state()
+        return out
+
+    def write_level(i, level):
+        counter[0] += 1
+        path = Path(map_dir) / f"w{worker_id}_e{i}_{counter[0]}.wad"
+        write_grid_wad(level.grid, path, player_angle=level.player_angle, looks=level.looks)
+        return str(path)
+
+    def contents(grid: str) -> dict:
+        n = lambda kinds: float(sum(grid.count(c) for c in kinds))  # noqa: E731
+        return {"level_enemies": n("zsidckl"), "level_hard": n("ckl"), "level_health": n("hm"), "level_ammo": n("ae"), "level_weapons": n("gn")}
+
     def build(i):
+        if arena_share > 0 and build_rng.random() < arena_share:
+            v = round(float(practice["arena_level"][0]), 2)
+            level = generate_arena(int(build_rng.choice(train_seeds)), v)
+            env = ShapedDoomEnv(write_level(i, level), "MAP01", episode_ticks=level.episode_ticks, reward=arena_reward, clear_to_win=True)
+            env.meta = {"combat": v, **contents(level.grid)}
+            return env, ARENA_TIER
         if pool and build_rng.random() < pool_share:
             e = pool[int(build_rng.integers(len(pool)))]
             # Pool maps play at the evaluation's skill with the tick cap sized to their scripted walk.
@@ -126,16 +167,22 @@ def worker_main(remote, worker_id: int, envs_per_worker: int, difficulty, weight
         c = None if combat is None else round(float(combat[tier - 1]), 2)
         mech = 2 <= tier <= 6 and build_rng.random() < practice.get("mechanics_share", 0.0)
         ammo = int(practice.get("gauntlet_ammo", 0)) if tier in GAUNTLET_TIERS else 0
-        level = generate(tier, int(build_rng.choice(train_seeds)), difficulty=round(d, 2), mechanics=mech, extra_ammo=ammo, combat=c)
-        counter[0] += 1
-        path = Path(map_dir) / f"w{worker_id}_e{i}_{counter[0]}.wad"
-        write_grid_wad(level.grid, path, player_angle=level.player_angle)
-        env = ShapedDoomEnv(str(path), "MAP01", episode_ticks=level.episode_ticks, reward=reward_cfg, subgoal_grid=level.grid)
-        g = level.grid
-        env.meta = {"difficulty": round(d, 2), "combat": 1.0 if c is None else c, "level_enemies": float(sum(g.count(c) for c in "zsidckl")), "level_hard": float(sum(g.count(c) for c in "ckl")),
-                    "level_health": float(sum(g.count(c) for c in "hm")), "level_ammo": float(sum(g.count(c) for c in "ae")), "level_doors": float(g.count("D")), "level_weapons": float(g.count("g") + g.count("n")),
+        scatter = scatter_share > 0 and tier in SCATTER_TIERS and build_rng.random() < scatter_share
+        if scatter:
+            level = generate_scatter(tier, int(build_rng.choice(train_seeds)), difficulty=round(d, 2), combat=c, extra_ammo=ammo)
+        else:
+            level = generate(tier, int(build_rng.choice(train_seeds)), difficulty=round(d, 2), mechanics=mech, extra_ammo=ammo, combat=c)
+        fight = fight_share > 0 and not scatter and tier in GAUNTLET_TIERS and build_rng.random() < fight_share
+        if fight:
+            level = with_fight_ammo(level)
+        env = ShapedDoomEnv(write_level(i, level), "MAP01", episode_ticks=level.episode_ticks, reward=reward_cfg, subgoal_grid=level.grid,
+                            exit_kill_share=FIGHT_SHARE if fight else 0.0)
+        env.meta = {"difficulty": round(d, 2), "combat": 1.0 if c is None else c, **contents(level.grid), "level_doors": float(level.grid.count("D")),
                     "level_steps": float(level.shortest_steps), "switch_exit": float(level.exit_kind == "switch"), "mechanics": float(bool(level.mechanics))}
-        return env, tier
+        if scatter:
+            env.meta["scatter_tier"] = float(tier)
+            return env, SCATTER_TIER
+        return env, FIGHT_TIER if fight else tier
 
     pending = [builder.submit(build, i) for i in range(envs_per_worker)]
 
@@ -159,7 +206,7 @@ def worker_main(remote, worker_id: int, envs_per_worker: int, difficulty, weight
         plays[i] += 1
         obs, _ = envs[i].reset(seed=int(rng.integers(1 << 30)))
         start_tracker(trackers[i], envs[i])
-        out = observe(obs, trackers[i], None)
+        out = look(i, obs, None)
         st = envs[i].privileged_state()
         a = np.radians(st["angle"])
         pose[i] = {"origin": (st["x"], st["y"], np.cos(a), np.sin(a)), "last": (st["x"], st["y"]), "err": 0.0, "err_steps": 0,
@@ -216,14 +263,14 @@ def worker_main(remote, worker_id: int, envs_per_worker: int, difficulty, weight
                     stats = fin = None
                     if done:
                         if trunc and not term:  # tick cap: the learner bootstraps from this last observation
-                            fin = observe(obs, trackers[i], action)
+                            fin = look(i, obs, action)
                             check_pose(i)
                         es = info["episode_stats"]
                         tier = NEAR_TIER if es.get("start_dist", -1.0) >= 0 else tiers[i]
                         stats = dict(es, **getattr(envs[i], "meta", {}), **pose_stats(i), tier=tier, terms=info["episode_terms"], cap=envs[i].episode_ticks / 4)
                         pre = reset(i)
                     else:
-                        pre = observe(obs, trackers[i], action)
+                        pre = look(i, obs, action)
                         check_pose(i)
                     out.append((pre, reward, done, stats, fin))
                 if shm is None:

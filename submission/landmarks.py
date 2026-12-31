@@ -4,7 +4,8 @@ The game never tells the agent its position, so Odometry rebuilds it from the ag
 (Doom's exact turn rule) and the observed player-frame velocity. LandmarkTracker then writes a slot
 whenever the observation shows a key, a locked door, a door or a pickup, storing the sighting in the
 start frame. Each decision it reports every slot relative to where the agent is now, so the network
-can learn to head back to a locked door once it holds the key. Writes are rule-triggered
+can learn to head back to a locked door once it holds the key. With true_pose (config key) the game's real
+position, obs["pose"], replaces the estimate in the same start frame. Writes are rule-triggered
 preprocessing of observation fields; how the slots are used is learned (attention in DoomNet).
 """
 
@@ -191,6 +192,19 @@ class Odometry:
         self.turnheld = 0
         self.tic = 0
         self.prev_vel = None
+        self.origin = None  # true pose at the first observation, when set_pose is used
+
+    def set_pose(self, pose) -> None:
+        """Take the game's true (x, y, angle in degrees) instead of the estimate, turned into the start frame."""
+        px, py, angle = (float(v) for v in pose)
+        if self.origin is None:
+            self.origin = (px, py, angle)
+        ox, oy, start = self.origin
+        a = math.radians(start)
+        c, s = math.cos(a), math.sin(a)
+        dx, dy = px - ox, py - oy
+        self.x, self.y = dx * c + dy * s, dy * c - dx * s
+        self.heading = (angle - start) % 360.0
 
     def turn(self, action) -> float:
         """Doom counts held turn tics from the first tic, but the player only rotates from tic 8 after reset."""
@@ -219,21 +233,32 @@ class Odometry:
         self.prev_vel = vel
 
 
+def finite(a: np.ndarray, nan: float = 0.0, posinf: float | None = 0.0, neginf: float | None = 0.0) -> np.ndarray:
+    """np.nan_to_num, but a plain copy in the usual case that everything is finite already (several times faster)."""
+    return a.copy() if np.isfinite(a).all() else np.nan_to_num(a, nan=nan, posinf=posinf, neginf=neginf)
+
+
 class LandmarkTracker:
     """Call observe(obs, None) after reset and observe(obs, action) after every step."""
 
     def __init__(self, entity_range: float = 1.0, mapping: bool = False, coarse: bool = False, memo: bool = False,
-                 clock: bool = False, ent_vel: bool = False, teleport: bool = False):
+                 clock: bool = False, ent_vel: bool = False, teleport: bool = False, true_pose: bool = False,
+                 enemy_kind: bool = False):
         """entity_range caps entity distances (in RAY_RANGE units); the entity list reaches 4 (4096 units).
         mapping=True also builds a LevelMap (map_view()); coarse=True adds its 256-unit view (coarse_view()).
         memo keeps several keys, locked doors and doors (memo()); clock counts decisions (clock());
         ent_vel asks observe() for unclipped entity velocities; teleport starts a fresh memory when the
-        rays show the player was moved (teleporter), since the dead-reckoned position is then wrong."""
+        rays show the player was moved (teleporter), since the dead-reckoned position is then wrong.
+        true_pose uses obs["pose"] (ShapedDoomEnv adds it) instead of dead reckoning; nothing is cleared at a
+        teleport then, because the position stays right. Observations without a pose fall back to dead reckoning.
+        enemy_kind asks observe() for the exact kind of each visible enemy (ShapedDoomEnv adds the names)."""
         self.entity_range = float(entity_range)
         self.mapping = bool(mapping or coarse)
         self.level_map = LevelMap(coarse=coarse) if self.mapping else None
         self.use_coarse, self.use_memo, self.use_clock = bool(coarse), bool(memo), bool(clock)
         self.ent_vel, self.teleport = bool(ent_vel), bool(teleport)
+        self.true_pose = bool(true_pose)
+        self.enemy_kind = bool(enemy_kind)
         self.odo = Odometry()
         self.reset()
 
@@ -243,7 +268,8 @@ class LandmarkTracker:
         return cls(float(config.get("entity_range", 1.0)), mapping=bool(config.get("map", False)),
                    coarse=bool(config.get("coarse_map", False)), memo=bool(config.get("memo", False)),
                    clock=bool(config.get("clock", False)), ent_vel=bool(config.get("ent_vel", False)),
-                   teleport=bool(config.get("teleport", False)))
+                   teleport=bool(config.get("teleport", False)), true_pose=bool(config.get("true_pose", False)),
+                   enemy_kind=bool(config.get("enemy_kind", False)))
 
     def reset(self) -> None:
         self.odo.reset()
@@ -367,9 +393,9 @@ class LandmarkTracker:
         self.seen_now[slot] = True
 
     def observe(self, obs: dict, action) -> np.ndarray:
-        vitals = np.nan_to_num(np.asarray(obs["vitals"], np.float64), nan=0.0, posinf=0.0, neginf=0.0)
+        vitals = finite(np.asarray(obs["vitals"], np.float64))
         rays = obs["rays"]
-        dist = np.nan_to_num(np.asarray(rays["distance"], np.float64), nan=1.0, posinf=1.0, neginf=1.0)
+        dist = finite(np.asarray(rays["distance"], np.float64), nan=1.0, posinf=1.0, neginf=1.0)
         hit = np.asarray(rays["hit_type"], np.int64)
         h0 = self.odo.heading
         if action is None:
@@ -377,8 +403,11 @@ class LandmarkTracker:
         else:
             self.odo.update(np.asarray(action), vitals)
             self.steps += 1
+        pose = obs.get("pose") if self.true_pose else None
+        if pose is not None:
+            self.odo.set_pose(pose)
         turned = (self.odo.heading - h0 + 180.0) % 360.0 - 180.0
-        if self.teleport and action is not None and self._teleported(dist, vitals, action, turned):
+        if self.teleport and pose is None and action is not None and self._teleported(dist, vitals, action, turned):
             self.teleports += 1
             self._forget_places()
         self.prev_rays = (dist.copy(), hit.copy())
@@ -399,7 +428,7 @@ class LandmarkTracker:
         ents = obs["visible_entities"]
         mask = np.asarray(ents["mask"]) > 0
         etype = np.asarray(ents["entity_type"], np.int64)
-        feats = np.nan_to_num(np.asarray(ents["features"], np.float64), nan=0.0, posinf=0.0, neginf=0.0)
+        feats = finite(np.asarray(ents["features"], np.float64))
         best: dict[int, tuple[float, float]] = {}
         for i in np.flatnonzero(mask):
             slot = _ENTITY_SLOT.get(int(etype[i]))

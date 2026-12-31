@@ -24,6 +24,9 @@ class DoomAgent:
         config_path = WEIGHTS_DIR / "config.json"
         config = json.loads(config_path.read_text()) if config_path.exists() else {}
         self.greedy = bool(config.get("greedy", False))
+        self.temperature = float(config.get("temperature", 1.0))
+        if self.temperature <= 0:  # would silently play action 0, or blocked actions, on every decision
+            raise ValueError(f"temperature must be above 0, not {self.temperature} (use greedy for no randomness)")
         self.fire_mask = bool(config.get("fire_mask", False))
         self.use_release = bool(config.get("use_release", False))
         self.aim_mask = bool(config.get("aim_mask", False))
@@ -61,7 +64,7 @@ class DoomAgent:
             prev = torch.from_numpy(self.prev_action[None]).to(self.device)
             allowed = torch.tensor([1.0 if self.use_cooldown == 0 else 0.0], device=self.device)
             logits, _, self.h = self.net(x, prev, self.h, allowed)
-            choice = sample(logits, greedy=self.greedy).cpu().numpy()
+            choice = sample(logits, greedy=self.greedy, temperature=self.temperature).cpu().numpy()
             action = decode_action(choice)[0]
         except Exception:
             action, rays = NOOP.copy(), None

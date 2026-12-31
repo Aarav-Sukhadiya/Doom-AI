@@ -19,7 +19,7 @@ from doomai.tiers import practice_row_now, spec_record_now
 
 REPO = Path(__file__).resolve().parents[2]
 TIER = {"1": "t1 combat", "2": "t2 rooms", "3": "t3 keycard", "4": "t4 two keys", "5": "t5 gauntlet", "6": "t6 bigger", "7": "t7 complex",
-        "8": "freedoom", "9": "community", "10": "real near exit"}  # doomai.tiers
+        "8": "freedoom", "9": "community", "10": "real near exit", "16": "arena", "17": "fight to exit", "18": "scattered rooms"}  # doomai.tiers
 MAX_ENT = {"move": np.log(3), "strafe": np.log(3), "turn": np.log(3), "attack": np.log(2), "use": np.log(2), "weapon": np.log(2)}
 
 

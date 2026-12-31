@@ -9,6 +9,7 @@ Levels come from the validation or locked test seed split, never from training s
 from __future__ import annotations
 
 import argparse
+import functools
 import json
 import multiprocessing as mp
 import os
@@ -22,13 +23,20 @@ import numpy as np
 
 from doomai.tiers import FREEDOOM  # noqa: E402  (Freedoom 2 maps: reported separately, weight 0 in the score)
 from doomai.tiers import POOL_BASE as POOL_TIER_BASE  # noqa: E402  (pool maps, tiers 11-14: reported, weight 0)
+from doomai.tiers import SCATTER  # noqa: E402  (scattered-rooms levels: reported, weight 0)
 
 REPO = Path(__file__).resolve().parents[2]
 TIERS = (1, 2, 3, 4, 5, 6, 7)
 
 # The score weighs the official categories 1:2:3:4 (tiers 1, 2, 3 and 5 stand in for them, see
 # doomai.tiers.OFFICIAL_TIERS) plus two_rooms (0); the in-between tiers 4 and 6 and tier 7 are reported, weight 0.
-TIER_WEIGHT = {0: 1.0, 1: 1.0, 2: 2.0, 3: 3.0, 4: 0.0, 5: 4.0, 6: 0.0, 7: 0.0, FREEDOOM: 0.0, 11: 0.0, 12: 0.0, 13: 0.0, 14: 0.0}
+TIER_WEIGHT = {0: 1.0, 1: 1.0, 2: 2.0, 3: 3.0, 4: 0.0, 5: 4.0, 6: 0.0, 7: 0.0, FREEDOOM: 0.0, 11: 0.0, 12: 0.0, 13: 0.0, 14: 0.0, SCATTER: 0.0}
+
+
+def row_name(t: int) -> str:
+    """The summary's name for a tier number."""
+    named = {0: "two_rooms", FREEDOOM: "freedoom2", SCATTER: "scatter"}
+    return named.get(t) or (f"pool_t{t - POOL_TIER_BASE}" if t > POOL_TIER_BASE else f"tier{t}")
 
 
 def episode_score(r: dict) -> float:
@@ -43,7 +51,20 @@ def episode_score(r: dict) -> float:
     )
 
 
-def _load_agent(weights: str, greedy: bool):
+def score_noise(results: list[dict]) -> float:
+    """95% margin of the score from the luck of the levels drawn: two scores closer than about 1.4 times this
+    are not told apart by them (less when both played the same levels)."""
+    total = sum(TIER_WEIGHT[r["tier"]] for r in results)
+    var = 0.0
+    for t in {r["tier"] for r in results}:
+        scores = [episode_score(r) for r in results if r["tier"] == t]
+        if len(scores) > 1:
+            var += len(scores) * TIER_WEIGHT[t] ** 2 * float(np.var(scores, ddof=1))
+    return 1.96 * var ** 0.5 / max(1e-9, total)
+
+
+def _load_agent(weights: str, greedy: bool, temperature: float | None = None):
+    """The submission's agent with these weights and their run's config; temperature overrides the config's."""
     sys.path.insert(0, str(REPO / "submission"))
     import importlib.util
 
@@ -64,12 +85,14 @@ def _load_agent(weights: str, greedy: bool):
             run_config = Path(weights).resolve().parent / "config.json"
             if run_config.exists():
                 config = dict(json.loads(run_config.read_text()), greedy=greedy)
+        if temperature is not None:
+            config["temperature"] = temperature
         (tmp / "config.json").write_text(json.dumps(config))
         module.WEIGHTS_DIR = tmp
         return module.DoomAgent(S.observation_space(), S.action_space(), "cpu")
 
 
-def _run(job):
+def _run(job, temperature: float | None = None):
     tier, seed, weights, greedy, wad = job[:5]
     map_name = job[5] if len(job) > 5 else "MAP01"
     pool_ticks = job[6] if len(job) > 6 else 0  # pool maps carry their own tick cap
@@ -79,14 +102,15 @@ def _run(job):
     from doomai.envs.shaped import ShapedDoomEnv
     from doomai.maps.generate import generate
     from doomai.maps.grid import write_grid_wad
+    from doomai.maps.scatter import TEST_TIER, generate_scatter
 
-    agent = _load_agent(weights, greedy)
+    agent = _load_agent(weights, greedy, temperature)
     with tempfile.TemporaryDirectory() as tmp:
         if wad:
             path, ticks = wad, (pool_ticks or 2100)  # two_rooms.wad: its official cap; pool maps carry theirs; real maps (Freedoom) get theirs below
         else:
-            level = generate(tier, seed, difficulty=1.0)
-            path = str(write_grid_wad(level.grid, Path(tmp) / "m.wad", player_angle=level.player_angle))
+            level = generate_scatter(TEST_TIER, seed) if tier == SCATTER else generate(tier, seed, difficulty=1.0)
+            path = str(write_grid_wad(level.grid, Path(tmp) / "m.wad", player_angle=level.player_angle, looks=level.looks))
             ticks = level.episode_ticks
         env = ShapedDoomEnv(path, map_name, episode_ticks=ticks, auto_ticks=tier == FREEDOOM)  # real maps: cap sized to the map
         obs, _ = env.reset(seed=seed)
@@ -116,10 +140,11 @@ def pool_jobs(weights: str, greedy: bool, count: int, split: str = "val", manife
     return [(POOL_TIER_BASE + int(e["tier"]), i, weights, greedy, e["wad"], e["map"], int(e["ticks"])) for i, e in enumerate(picked)]
 
 
-def evaluate(weights: str, split: str = "val", per_tier: int = 20, tiers=TIERS, greedy: bool = False, procs: int = 12, freedoom: int = 0, freedoom_maps=None, pool: int = 0, pool_manifest=None):
+def evaluate(weights: str, split: str = "val", per_tier: int = 20, tiers=TIERS, greedy: bool = False, procs: int = 12, freedoom: int = 0, freedoom_maps=None, pool: int = 0, pool_manifest=None, temperature: float | None = None, scatter: int = 0):
     from doomai.maps.generate import EVAL_SEED_START, seeds_for
 
     jobs = [(t, s, weights, greedy, None) for t in tiers for s in seeds_for(split, per_tier, start=EVAL_SEED_START[t])]
+    jobs += [(SCATTER, s, weights, greedy, None) for s in seeds_for(split, scatter, start=EVAL_SEED_START[SCATTER])]
     jobs.append((0, 0, weights, greedy, str(REPO / "maps" / "two_rooms.wad")))
     if freedoom:
         import vizdoom
@@ -135,14 +160,14 @@ def evaluate(weights: str, split: str = "val", per_tier: int = 20, tiers=TIERS, 
         # The pool's held-out split is kept for a final check; validation plays its "val" split.
         jobs += pool_jobs(weights, greedy, pool, "heldout" if split == "test" else "val", pool_manifest)
     with mp.get_context("forkserver").Pool(procs) as workers:
-        results = workers.map(_run, jobs, chunksize=1)
+        results = workers.map(functools.partial(_run, temperature=temperature), jobs, chunksize=1)
     summary = {}
     weighted = sum(TIER_WEIGHT[r["tier"]] * episode_score(r) for r in results)
     summary["score"] = round(weighted / max(1e-9, sum(TIER_WEIGHT[r["tier"]] for r in results)), 3)
+    summary["score_noise"] = round(score_noise(results), 3)
     for t in sorted({r["tier"] for r in results}):
         rs = [r for r in results if r["tier"] == t]
-        name = "freedoom2" if t == FREEDOOM else f"pool_t{t - POOL_TIER_BASE}" if t > POOL_TIER_BASE else f"tier{t}" if t else "two_rooms"
-        summary[name] = {
+        summary[row_name(t)] = {
             k: round(float(np.mean([r[k] for r in rs])), 3) for k in ("exit", "dead", "kills", "sectors", "keys", "doors_opened", "steps")
         } | {"n": len(rs)}
     return summary, results
@@ -155,15 +180,19 @@ def main() -> None:
     p.add_argument("--per-tier", type=int, default=20)
     p.add_argument("--tiers", type=int, nargs="+", default=list(TIERS))
     p.add_argument("--greedy", action="store_true")
+    p.add_argument("--temperature", type=float, default=None, help="play at this sampling temperature instead of the config's (1.0 = as trained; 0.35 = likelier choices more often)")
     p.add_argument("--procs", type=int, default=12)
     p.add_argument("--out", default="")
     p.add_argument("--freedoom", type=int, default=0, help="also play Freedoom 2 MAP01..MAPnn (reported separately, weight 0 in the score)")
     p.add_argument("--freedoom-maps", type=int, nargs=2, default=None, metavar=("FIRST", "LAST"), help="also play Freedoom 2 MAPfirst..MAPlast")
     p.add_argument("--pool", type=int, default=0, help="also play this many curated pool maps (val split; heldout with --split test), reported per pool tier, weight 0 in the score")
     p.add_argument("--pool-manifest", default=None)
+    p.add_argument("--scatter", type=int, default=0, help="also play this many gauntlets in the scattered-rooms style (doomai.maps.scatter), reported separately, weight 0 in the score")
     args = p.parse_args()
+    if args.temperature is not None and args.temperature <= 0:
+        p.error("--temperature must be above 0 (use --greedy for no randomness)")
     summary, results = evaluate(args.weights, args.split, args.per_tier, args.tiers, args.greedy, args.procs, args.freedoom, args.freedoom_maps,
-                                args.pool, args.pool_manifest)
+                                args.pool, args.pool_manifest, args.temperature, args.scatter)
     print(json.dumps(summary, indent=2))
     if args.out:
         Path(args.out).write_text(json.dumps({"summary": summary, "episodes": results}, indent=2))

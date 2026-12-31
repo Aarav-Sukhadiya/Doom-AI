@@ -26,5 +26,5 @@ name = "pytorch-cu132"
 url = "https://download.pytorch.org/whl/cu132"
 
 [tool.pytest.ini_options]
-pythonpath = ["training", "tests"]
+pythonpath = ["training", "submission", "tests"]
 testpaths = ["tests", "training/tests"]

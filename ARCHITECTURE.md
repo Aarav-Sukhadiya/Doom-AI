@@ -46,6 +46,14 @@ With `teleport` on, a teleport (a dead stop the action and the rays do not expla
 clears everything stored by position, since the dead-reckoned position is wrong from then on. On Freedoom it caught
 every teleport the agent took, with about one false alarm per 7000-20000 decisions.
 
+With `true_pose` on (`--true-pose`, added after the competition) the tracker takes the game's true position from
+`obs["pose"]` instead, in the same start frame, and nothing is cleared at a teleport. The network's inputs keep their
+shapes, so a model trained with dead reckoning also runs with it.
+
+With `enemy_kind` on (`--enemy-kind`) the network also gets the exact kind of each visible enemy, from `obs["enemy_name"]`
+(added by `ShapedDoomEnv`; in a plain `make_env` game the input is all zeros). The official input only says melee, hitscan or
+projectile, and a trained network could not tell a chaingunner from a zombieman or a lost soul from a demon.
+
 - **Landmarks** (`LandmarkTracker`): 8 typed slots (start, key, locked door, door, health, ammo, weapon, armour).
   When rays or objects show one, its position is stored in the start frame; every decision each slot is reported
   relative to the agent (valid, forward and left offset, distance, bearing, age). Objects are kept up to 4096 units
@@ -72,8 +80,8 @@ on objects pooled by mean and max (128 out), an MLP on vitals and previous actio
 256-unit trunk. Optional branches add into the trunk as residuals whose output layer starts at zero, so new inputs
 can be added to a trained agent without changing its behaviour at first: breadcrumbs (`crumb_*`), room around me
 (`space_*`), level map (`map_*`, small CNN), coarse map (`map_coarse_*`), landmarks (`slot_*`, attention with the
-trunk as query), remembered keys and doors (`slot_memo_*`, their own attention), clock (`clock_*`) and unclipped
-entity velocities (`entv_*`). `DoomNet.from_config` and `LandmarkTracker.from_config` build both from the same
+trunk as query), remembered keys and doors (`slot_memo_*`, their own attention), clock (`clock_*`), unclipped
+entity velocities (`entv_*`) and exact enemy kinds (`kind_*`, attention over the visible enemies). `DoomNet.from_config` and `LandmarkTracker.from_config` build both from the same
 config, so the trainer and the agent cannot disagree about which inputs exist. A GRU
 (256) carries memory between decisions; with config key `rnn: "lstm"` (trainer flag `--lstm`, fresh runs only) an
 LSTM (256, forget-gate bias 1) does instead, and the carried state is its h and c side by side (512). Heads: one linear layer for the five original action heads, a separate
@@ -109,7 +117,27 @@ branch (`submission/weights/config.json`). Inference takes about 2 ms per decisi
   raises its enemy level by `--combat-step` (over `--combat-raise-at`, `--combat-games` games). Both rules judge only
   games that started after the tier's last change and at least that tier's longest tick cap ago (`ppo.tier_wait`:
   about 5 updates for tier 1, 21 for tier 7), so quick exits cannot outnumber timeouts that have not ended yet
-  (`ppo.settled_games`).
+  (`ppo.settled_games`). Hard enemies (chaingunners, cacodemons, lost souls) join from enemy level 0.7 with a quarter of
+  their normal share, rising to all of it at 1.0 (`generate.hard_share`); before 2026-12-22 they all came at once at 0.7.
+  With `--auto-mix` a tier above 90% exits at full level gets a quarter of its practice weight until it falls below 85%.
+- **Arenas** (`--arena-share`, practice only, logged as tier 16): one closed room without an exit, won by killing
+  everything (`generate.generate_arena`, `ShapedDoomEnv(clear_to_win=True)`), because on the normal tiers running past
+  the enemies pays better than fighting them. Its level rises by 0.1 above 75% cleared and falls by 0.05 below 35%.
+- **Fight-to-exit gauntlets** (`--fight-exit-share`, practice only, logged as tier 17): that share of tier 5-7 practice pays
+  the exit in proportion to the enemies killed, in full from 75% of them (`generate.FIGHT_SHARE`), with clips added so the
+  bullets suffice. Nothing in the observation marks these games, so the habit has to carry over to normal gauntlets; in
+  arenas alone the agent learned to fight but still ran for the exit elsewhere (run fight1). They do not count toward the
+  curriculum or `--auto-mix`.
+- **Scattered rooms** (`maps/scatter.py`, `--scatter-share`, logged as tier 18): a second level style for tiers 2 to 7. Rooms are
+  scattered over the map and joined by the cheapest corridors plus about one extra per four rooms, so there are loops, which
+  `generate.py`'s trees never have; every room has its own light, heights and textures (`Level.looks`, drawn by
+  `compile_grid`). Locks, enemies and items are like the tier's own. They follow their tier's difficulty and enemy level but do not count
+  toward it. fight1 (update 1000) finishes 60% of the tier 5 validation levels and 36% of 70 scattered ones with the same
+  contents and time per step: much of its skill is specific to one generator.
+- **Critic with the true state** (`critic.py`, `--priv-critic`): the value estimate also reads the way to the next goal, enemies
+  left, time used and so on (`shaped.TRUTH`). It is the network's own value plus a correction whose output layer starts at zero, so
+  switching it on in a trained run (`--resume`) changes nothing at first. The policy never sees these numbers and gets no gradient from
+  them; the extra `critic_` parameters are kept apart in `latest.pt` and left out of `model_uN.pt`. Not yet tried in a full run.
 - **Rewards** (`envs/shaped.py`, training only):
 
 | Event | Reward |
@@ -126,17 +154,22 @@ branch (`submission/weights/config.json`). Inference takes about 2 ms per decisi
 | Wasted ammo / firing at nothing | -0.02 per round / -0.02 |
 | USE on a locked door without its key | -0.1 |
 | Fighting while boxed in | -0.003 per decision |
+| Off by default: a shot that hits / misses / turning straight back | `--shot-hit` / `--shot-miss` / `--turn-flip` (try 0.05 / 0.02 / 0.02; damage dealt already pays about 0.05 per bullet that lands) |
 | Time | -0.001 per decision |
 
-Privileged game state (position, door locks, sector heights) is used only to compute these rewards.
+Privileged game state (position, door locks, sector heights) is used only to compute these rewards and, with `--priv-critic`,
+by the critic.
 
 ## 6. Testing and shipping
 
-- **Validation** (`evaluate.py`): every 200 updates a snapshot plays 20 validation levels per tier plus
-  `two_rooms.wad` through the real `DoomAgent`, scored with a simple proxy.
+- **Validation** (`evaluate.py`): every 200 updates a snapshot plays 40 validation levels per tier (`--eval-per-tier`) plus
+  `two_rooms.wad` through the real `DoomAgent`, scored with a simple proxy; `score_noise` is its 95% margin.
 - **Spec test** (`spec_test.py`): our copy of the official evaluation. 25 locked test levels per tier (100 for
   the final pick), the official tick caps on generated levels, caps sized to each real map (`ExitHint.ticks`) and compute limits, points in the four official categories with tier
-  weights 1 to 4 (point values are our estimate). Held-out Freedoom 2 maps are reported beside it.
+  weights 1 to 4 (point values are our estimate). Held-out Freedoom 2 maps and 25 scattered-rooms gauntlets are reported beside it.
+- **Temperature**: the agent can sample its actions less randomly than in training (config key `temperature`, default 1.0;
+  `--temperature` in `package`, `evaluate` and `spec_test`). 0.35 gave fight1 about 3 points more exits over 430 paired levels
+  (95% range -1 to +8), so it is not proven. Training always samples at 1.
 - **Auto-ship** (`autoship.py`): a snapshot replaces `submission/weights` only if it beats the shipped validation
   score by 0.3, is within 0.5 of the shipped spec score, and `validate.py` passes; then it is committed and pushed.
 - **Final pick** (`final_pick.py`): the leading snapshots on 100 locked levels per tier. Main20 update 4200 won

@@ -19,6 +19,7 @@ from landmarks import (
     NUM_SLOTS,
     SLOT_FEATURES,
     LandmarkTracker,
+    finite,
 )
 
 NUM_RAYS = 64
@@ -62,6 +63,10 @@ def next_use_cooldown(cooldown, pressed, rays, release_only: bool):
     return np.where(pressed, long, np.maximum(cooldown - 1, 0))
 ATTACK_HEAD = 3
 ENEMY_TYPE_IDS = (1, 2, 3)
+# Exact monster kinds for the enemy_kind input: 1 + the index here, 0 for anything else. Only add at the end.
+ENEMY_KINDS = ("Zombieman", "ShotgunGuy", "ChaingunGuy", "DoomImp", "Demon", "Spectre", "Cacodemon", "LostSoul", "HellKnight", "BaronOfHell",
+               "Revenant", "Fatso", "Arachnotron", "PainElemental", "Archvile", "Cyberdemon", "SpiderMastermind", "WolfensteinSS")
+_KIND_ID = {name: i for i, name in enumerate(ENEMY_KINDS, 1)}
 FIST_SLOT = 1  # vitals selected_weapon: 1 = fist (or chainsaw), 2 = pistol, ...
 
 
@@ -69,6 +74,11 @@ def weapon_ok(raw_vitals: np.ndarray) -> np.float32:
     """Weapon mask from vitals: pressing "next weapon" is allowed only with the fist out and ammo in stock,
     so the agent can get a gun back but never puts one away (each switch costs about 7 decisions)."""
     return np.float32(raw_vitals[2] == FIST_SLOT and raw_vitals[4:8].sum() > 0)
+
+
+def is_enemy(etype: np.ndarray) -> np.ndarray:
+    """np.isin(etype, ENEMY_TYPE_IDS), which are consecutive, without its overhead."""
+    return (etype >= ENEMY_TYPE_IDS[0]) & (etype <= ENEMY_TYPE_IDS[-1])
 
 
 def preprocess(obs: dict) -> dict[str, np.ndarray]:
@@ -79,13 +89,13 @@ def preprocess(obs: dict) -> dict[str, np.ndarray]:
     rays = obs["rays"]
     hit = np.asarray(rays["hit_type"], np.int64).clip(0, NUM_HIT_TYPES - 1)
     ray = np.zeros((1 + NUM_HIT_TYPES, NUM_RAYS), np.float32)
-    ray[0] = np.nan_to_num(np.asarray(rays["distance"], np.float32), nan=1.0).clip(0.0, 1.0)
+    ray[0] = finite(np.asarray(rays["distance"], np.float32), nan=1.0, posinf=None, neginf=None).clip(0.0, 1.0)
     ray[1 + hit, np.arange(NUM_RAYS)] = 1.0
     ents = obs["visible_entities"]
-    feats = np.nan_to_num(np.asarray(ents["features"], np.float32), nan=0.0, posinf=0.0, neginf=0.0).clip(-4.0, 4.0)
+    feats = finite(np.asarray(ents["features"], np.float32)).clip(-4.0, 4.0)
     etype = np.asarray(ents["entity_type"], np.int64).clip(0, NUM_ENTITY_TYPES - 1)
     emask = np.asarray(ents["mask"], np.float32).clip(0.0, 1.0)
-    raw_vitals = np.nan_to_num(np.asarray(obs["vitals"], np.float32), nan=0.0, posinf=0.0, neginf=0.0)
+    raw_vitals = finite(np.asarray(obs["vitals"], np.float32))
     vitals = raw_vitals / VITAL_SCALE
     return {
         "image": image,
@@ -94,7 +104,7 @@ def preprocess(obs: dict) -> dict[str, np.ndarray]:
         "ent_type": etype,
         "ent_mask": emask,
         "vitals": vitals.clip(-10.0, 10.0),
-        "attack_ok": np.float32(bool(np.isin(etype[emask > 0.5], ENEMY_TYPE_IDS).any())),
+        "attack_ok": np.float32(bool(is_enemy(etype[emask > 0.5]).any())),
         "aim_ok": aim_ok(feats, etype, emask),
         "weapon_ok": weapon_ok(raw_vitals),
     }
@@ -108,7 +118,7 @@ def aim_ok(feats: np.ndarray, etype: np.ndarray, emask: np.ndarray) -> np.float3
     """Is some visible enemy on the line of fire? Doom aims up and down for the player but not
     sideways, so a shot at an enemy well off to the side is a wasted round. Uses the enemy's
     forward and sideways offset from the observation; it never turns the player."""
-    enemy = (emask > 0.5) & np.isin(etype, ENEMY_TYPE_IDS)
+    enemy = (emask > 0.5) & is_enemy(etype)
     if not enemy.any():
         return np.float32(0.0)
     dist = feats[enemy, 0] * 1024.0
@@ -125,7 +135,7 @@ def space(obs: dict) -> np.ndarray:
     """Room around the agent from its 64 rays: for 8 directions (ahead first, then turning left) the
     nearest hit and the mean distance in that 45-degree slice, plus the nearest hit straight ahead.
     The rays hold all of this already; spelled out it is easier to learn 'back away from that wall'."""
-    d = np.clip(np.nan_to_num(np.asarray(obs["rays"]["distance"], np.float32), nan=1.0, posinf=1.0, neginf=1.0), 0.0, 1.0)
+    d = finite(np.asarray(obs["rays"]["distance"], np.float32), nan=1.0, posinf=1.0, neginf=1.0).clip(0.0, 1.0)
     n = d.shape[0]
     shifted = np.roll(d, n // (2 * SPACE_SECTORS)).reshape(SPACE_SECTORS, -1)
     ahead = np.r_[d[-1:], d[:2]]
@@ -166,7 +176,18 @@ def observe(obs: dict, tracker: LandmarkTracker, action) -> dict[str, np.ndarray
         out["clock"] = tracker.clock()
     if tracker.ent_vel:
         out["ent_vel"] = entity_velocity(obs)
+    if tracker.enemy_kind:
+        out["enemy_kind"] = enemy_kind(obs)
     return out
+
+
+def enemy_kind(obs: dict) -> np.ndarray:
+    """(32,) exact kind of each visible enemy (1 + index in ENEMY_KINDS, 0 = not an enemy or unknown), from the names
+    ShapedDoomEnv adds; all 0 in a plain game, where only the coarse melee / hitscan / projectile types are known."""
+    names = obs.get("enemy_name")
+    if names is None:
+        return np.zeros(MAX_ENTITIES, np.int64)
+    return np.array([_KIND_ID.get(name, 0) for name in names], np.int64)
 
 
 ENT_VEL_SCALE = 16.0  # units per tic; fireballs fly at 10-20, a rocket at 20, so the clipped features saturate
@@ -174,7 +195,7 @@ ENT_VEL_SCALE = 16.0  # units per tic; fireballs fly at 10-20, a rocket at 20, s
 
 def entity_velocity(obs: dict) -> np.ndarray:
     """(32, 2) relative forward and sideways velocity of each entity, scaled by 1/16 and clipped at 4."""
-    feats = np.nan_to_num(np.asarray(obs["visible_entities"]["features"], np.float32), nan=0.0, posinf=0.0, neginf=0.0)
+    feats = finite(np.asarray(obs["visible_entities"]["features"], np.float32))
     return (feats[:, 3:5] / ENT_VEL_SCALE).clip(-4.0, 4.0).astype(np.float32)
 
 

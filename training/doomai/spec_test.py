@@ -10,7 +10,7 @@ What it copies from the spec:
   tier 4: everything with more enemies and two nested locks. They come from the locked test split of the
   level generator, which is never used for training or for choosing which snapshot ships. Generated
   tiers 4, 6 and 7 (the in-between steps and the complex gauntlet), a tier 3 row with lifts, switches and
-  teleporters (15), the held-out Freedoom 2 maps MAP29, MAP30 and MAP32 (8) and held-out community maps (9)
+  teleporters (15), tier 5 contents in the scattered-rooms style (18), the held-out Freedoom 2 maps MAP29, MAP30 and MAP32 (8) and held-out community maps (9)
   are reported beside them (not in the total).
 - The submitted DoomAgent class, the official environment at skill 3 and each map's tick cap.
 - The compute rules: 40 ms per decision of the map's tick cap in total, 10 s for the first act(),
@@ -30,6 +30,7 @@ Results go to runs/spec/<run>_u<N>.json.
 from __future__ import annotations
 
 import argparse
+import functools
 import json
 import multiprocessing as mp
 import os
@@ -38,7 +39,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from doomai.tiers import FREEDOOM, MECHANICS_ROW, OFFICIAL_TIERS, PACKS
+from doomai.tiers import FREEDOOM, MECHANICS_ROW, OFFICIAL_TIERS, PACKS, SCATTER
 
 os.environ.setdefault("OMP_NUM_THREADS", "1")
 
@@ -49,7 +50,8 @@ OUT = REPO / "runs" / "spec"
 TIER_WEIGHT = {tier: category for category, tier in OFFICIAL_TIERS.items()}  # weights 1-4 on generated tiers 1, 2, 3, 5
 TIER_NAME = {1: "Combat & survival", 2: "Multi-room exploration", 3: "Long-horizon progression", 4: "Two locks, either order (between 3 and 5)",
              5: "Full gauntlet", 6: "Bigger gauntlet (between 5 and 7)", 7: "Complex gauntlet", 8: "Freedoom MAP29, 30, 32",
-             9: "Community maps (held out)", 15: "Lifts, switches, teleporters (tier 3 variant)"}
+             9: "Community maps (held out)", 15: "Lifts, switches, teleporters (tier 3 variant)",
+             SCATTER: "Scattered rooms (gauntlet in the second level style)"}
 SIDE_TIERS = (4, 6, 7)  # generated tiers reported beside the total
 MECHANICS = MECHANICS_ROW  # tier 3 levels with lifts, remote switches and teleporters (beside the total, like FREEDOOM and PACKS)
 PER_TIER = 25
@@ -70,7 +72,7 @@ def points(r: dict) -> dict:
             "total": exit_pts + progression + exploration + combat}
 
 
-def play(job) -> dict:
+def play(job, temperature: float | None = None) -> dict:
     tier, seed, weights, map_name = job[:4]
     import torch
 
@@ -78,7 +80,7 @@ def play(job) -> dict:
     from doomai.evaluate import _load_agent
     from doomai.envs.shaped import ShapedDoomEnv
 
-    agent = _load_agent(weights, False)
+    agent = _load_agent(weights, False, temperature)
     with tempfile.TemporaryDirectory() as tmp:
         if tier == FREEDOOM:
             import vizdoom
@@ -90,9 +92,13 @@ def play(job) -> dict:
         else:
             from doomai.maps.generate import generate
             from doomai.maps.grid import write_grid_wad
+            from doomai.maps.scatter import TEST_TIER, generate_scatter
 
-            level = generate(3 if tier == MECHANICS else tier, seed, difficulty=1.0, mechanics=tier == MECHANICS)
-            wad = str(write_grid_wad(level.grid, Path(tmp) / "m.wad", player_angle=level.player_angle))
+            if tier == SCATTER:
+                level = generate_scatter(TEST_TIER, seed)
+            else:
+                level = generate(3 if tier == MECHANICS else tier, seed, difficulty=1.0, mechanics=tier == MECHANICS)
+            wad = str(write_grid_wad(level.grid, Path(tmp) / "m.wad", player_angle=level.player_angle, looks=level.looks))
             mname, ticks = "MAP01", level.episode_ticks
         env = ShapedDoomEnv(wad, mname, episode_ticks=ticks or 4200, auto_ticks=not ticks)  # real maps (ticks 0): sized to the map
         ticks = env.episode_ticks
@@ -159,8 +165,8 @@ def summarise(results: list[dict]) -> dict:
     return out
 
 
-def run_one(weights: Path, procs: int, per_tier: int = PER_TIER, out_dir: Path = OUT, quick: bool = False) -> Path:
-    """quick: per_tier generated levels per official category, no side tiers (4, 6, 7) or mechanics row, and one
+def run_one(weights: Path, procs: int, per_tier: int = PER_TIER, out_dir: Path = OUT, quick: bool = False, temperature: float | None = None) -> Path:
+    """quick: per_tier generated levels per official category, no side tiers (4, 6, 7), mechanics or scattered-rooms row, and one
     held-out map of each community pack; real maps (Freedoom and packs) get a cap sized to each map (ExitHint.ticks)."""
     from doomai.maps.generate import EVAL_SEED_START, seeds_for
     from doomai.realmaps import test_maps
@@ -169,16 +175,17 @@ def run_one(weights: Path, procs: int, per_tier: int = PER_TIER, out_dir: Path =
     if not quick:
         jobs += [(t, s, str(weights), None) for t in SIDE_TIERS for s in seeds_for("test", PER_TIER, start=EVAL_SEED_START[t])]
         jobs += [(MECHANICS, s, str(weights), None) for s in seeds_for("test", PER_TIER, start=EVAL_SEED_START[3])]
+        jobs += [(SCATTER, s, str(weights), None) for s in seeds_for("test", PER_TIER, start=EVAL_SEED_START[SCATTER])]
     jobs += [(FREEDOOM, 0, str(weights), f"MAP{k:02d}") for k in FREEDOOM_MAPS]
     jobs += [(PACKS, 0, str(weights), f"{r['wad']}|{r['map']}") for r in test_maps(1 if quick else 0)]
     with mp.get_context("forkserver").Pool(procs) as pool:
-        results = pool.map(play, jobs, chunksize=1)
+        results = pool.map(functools.partial(play, temperature=temperature), jobs, chunksize=1)
     run, update = weights.parent.name, int(weights.stem.split("_u")[1]) if "_u" in weights.stem else 0
     record = {"run": run, "update": update, "snapshot": f"{run}/{weights.stem}", "at": datetime.now().isoformat(timespec="seconds"), "per_tier": per_tier,
-              "quick": quick,
+              "quick": quick, **({} if temperature is None else {"temperature": temperature}),
               "summary": summarise(results), "maps": results}
     out_dir.mkdir(parents=True, exist_ok=True)
-    path = out_dir / f"{run}_u{update}.json"
+    path = out_dir / (f"{run}_u{update}.json" if temperature is None else f"{run}_u{update}_t{temperature:g}.json")  # final_pick reuses results by name
     path.write_text(json.dumps(record, indent=1))
     return path
 
@@ -192,9 +199,12 @@ def main() -> None:
     p.add_argument("--per-tier", type=int, default=PER_TIER, help="locked test levels per tier")
     p.add_argument("--out-dir", default=str(OUT), help="where results go (keep final picks apart from runs/spec)")
     p.add_argument("--quick", action="store_true", help="minimal suite: --per-tier generated levels, Freedoom held-out maps, one held-out map per community pack")
+    p.add_argument("--temperature", type=float, default=None, help="play at this sampling temperature instead of the config's (needs its own --out-dir)")
     args = p.parse_args()
+    if args.temperature is not None and (args.temperature <= 0 or args.follow or Path(args.out_dir).resolve() == OUT.resolve()):
+        p.error("--temperature must be above 0 and needs --weights and its own --out-dir, so that it does not replace a snapshot's normal result")
     for w in args.weights:
-        path = run_one(Path(w), args.procs, args.per_tier, Path(args.out_dir), args.quick)
+        path = run_one(Path(w), args.procs, args.per_tier, Path(args.out_dir), args.quick, args.temperature)
         s = json.loads(path.read_text())["summary"]
         print(f"[{datetime.now():%H:%M:%S}] {w}: spec score {s['total']} {s['categories']} stopped {s['agent_stopped']}", flush=True)
     while args.follow:

@@ -167,6 +167,8 @@ def main() -> None:
 
     from doomai.maps.generate import EVAL_SEED_START, generate, seeds_for
     from doomai.maps.grid import write_grid_wad
+    from doomai.maps.scatter import TEST_TIER, generate_scatter
+    from doomai.tiers import SCATTER
 
     OUT.mkdir(parents=True, exist_ok=True)
     jobs = []
@@ -193,8 +195,8 @@ def main() -> None:
     agent = load_agent(args.weights, args.greedy)
     for kind, what, seed in jobs:
         if kind == "tier":
-            level = generate(what, seed, difficulty=1.0)
-            wad = str(write_grid_wad(level.grid, OUT / f"tier{what}_seed{seed}.wad", player_angle=level.player_angle))
+            level = generate_scatter(TEST_TIER, seed) if what == SCATTER else generate(what, seed, difficulty=1.0)
+            wad = str(write_grid_wad(level.grid, OUT / f"tier{what}_seed{seed}.wad", player_angle=level.player_angle, looks=level.looks))
             ticks, name, map_name = level.episode_ticks, f"tier {what} (validation seed {seed})", "MAP01"
         else:
             map_name = args.map if not args.all else "MAP01"

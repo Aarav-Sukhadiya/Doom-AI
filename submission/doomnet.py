@@ -26,6 +26,7 @@ from torch.nn import functional as F
 
 from doomobs import (  # noqa: F401
     ATTACK_HEAD,
+    ENEMY_KINDS,
     HEAD_SIZES,
     HEADS,
     IMG_SHAPE,
@@ -92,11 +93,11 @@ class DoomNet(nn.Module):
                    weapon=bool(config.get("weapon", False)), space=bool(config.get("space", False)),
                    coarse_map=bool(config.get("coarse_map", False)), memo=bool(config.get("memo", False)),
                    clock=bool(config.get("clock", False)), ent_vel=bool(config.get("ent_vel", False)),
-                   rnn=str(config.get("rnn", "gru")))
+                   enemy_kind=bool(config.get("enemy_kind", False)), rnn=str(config.get("rnn", "gru")))
 
     def __init__(self, hidden: int = 256, slots: bool = False, crumbs: bool = False, mapping: bool = False, weapon: bool = False, space: bool = False,
                  coarse_map: bool = False, memo: bool = False, clock: bool = False, ent_vel: bool = False,
-                 rnn: str = "gru"):
+                 enemy_kind: bool = False, rnn: str = "gru"):
         super().__init__()
         if rnn not in ("gru", "lstm"):
             raise ValueError(f"unknown rnn {rnn!r}")
@@ -105,6 +106,7 @@ class DoomNet(nn.Module):
         self.use_memo = memo
         self.use_clock = clock
         self.use_ent_vel = ent_vel
+        self.use_enemy_kind = enemy_kind
         self.use_weapon = weapon
         self.use_space = space
         self.hidden = hidden
@@ -172,6 +174,14 @@ class DoomNet(nn.Module):
             self.entv_embed = nn.Embedding(NUM_ENTITY_TYPES, 8)
             self.entv_mlp = nn.Sequential(nn.Linear(NUM_ENTITY_FEATURES + 2 + 8, 64), nn.ReLU(), nn.Linear(64, 64), nn.ReLU())
             self.entv_out = _zero_linear(128, hidden)
+        if enemy_kind:
+            # Enemies again with their exact kind, read by attention so that one of several can be singled out.
+            self.kind_embed = nn.Embedding(1 + len(ENEMY_KINDS), 16)
+            self.kind_mlp = nn.Sequential(nn.Linear(NUM_ENTITY_FEATURES + 16, 64), nn.ReLU(), nn.Linear(64, 64), nn.ReLU())
+            self.kind_q = nn.Linear(hidden, 64)
+            self.kind_k = nn.Linear(64, 64)
+            self.kind_v = nn.Linear(64, 64)
+            self.kind_out = _zero_linear(64, hidden)
         if rnn == "lstm":
             # The recurrent state is one tensor (B, 2H): the LSTM's output h, then its cell c.
             self.lstm = nn.LSTMCell(hidden, hidden)
@@ -235,11 +245,21 @@ class DoomNet(nn.Module):
             ev_max = ev.masked_fill(m < 0.5, -1e4).max(1).values
             ev_max = torch.where(any_entity, ev_max, torch.zeros_like(ev_max))
             z = z + self.entv_out(torch.cat([ev_mean, ev_max], -1))
+        if self.use_enemy_kind:
+            z = z + self.read_enemies(x["ent_feat"], x["enemy_kind"], z)
         if self.use_slots:
             z = z + self.read_slots(x["slots"], z)
         if self.use_memo:
             z = z + self.read_memo(x["memo"], z)
         return z
+
+    def read_enemies(self, feats: torch.Tensor, kind: torch.Tensor, z: torch.Tensor) -> torch.Tensor:
+        s = self.kind_mlp(torch.cat([feats, self.kind_embed(kind)], dim=-1))
+        valid = kind > 0
+        score = (self.kind_q(z).unsqueeze(1) * self.kind_k(s)).sum(-1) / 8.0
+        att = torch.softmax(score.masked_fill(~valid, -1e9), dim=-1).unsqueeze(-1)
+        read = self.kind_out((att * self.kind_v(s)).sum(1))
+        return read * valid.any(-1, keepdim=True).float()
 
     def read_memo(self, memo: torch.Tensor, z: torch.Tensor) -> torch.Tensor:
         types = self.slot_memo_type(self.memo_kind).unsqueeze(0).expand(memo.shape[0], -1, -1)
@@ -335,10 +355,14 @@ def split_logits(logits: torch.Tensor) -> list[torch.Tensor]:
     return list(torch.split(logits, HEAD_SIZES, dim=-1))
 
 
-def sample(logits: torch.Tensor, greedy: bool = False) -> torch.Tensor:
+def sample(logits: torch.Tensor, greedy: bool = False, temperature: float = 1.0) -> torch.Tensor:
+    """One choice per head. A temperature below 1 (config key temperature, used only when playing) picks the likelier
+    choices more often; training always samples at 1, the policy it learns the probabilities of."""
     choices = []
     for part in split_logits(logits):
         if not greedy:
+            if temperature != 1.0:
+                part = part / temperature
             u = torch.rand_like(part).clamp_(1e-9, 1.0 - 1e-9)
             part = part - torch.log(-torch.log(u))
         choices.append(part.argmax(-1))

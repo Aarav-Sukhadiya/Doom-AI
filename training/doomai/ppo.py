@@ -37,15 +37,17 @@ from doomnet import USE_COOLDOWN, DoomNet, decode_action, log_prob_entropy, samp
 from doomnet import split_logits  # noqa: E402
 from doomobs import HEADS, next_use_cooldown  # noqa: E402
 
-from doomai.worker import FREEDOOM_TIER, NEAR_TIER, PACK_TIER, POOL_TIER_BASE, TIER_COUNT, worker_main  # noqa: E402
+from doomai.critic import PREFIX, TruthCriticNet, critic_part, playing_part  # noqa: E402
+from doomai.worker import ARENA_TIER, FIGHT_TIER, FREEDOOM_TIER, NEAR_TIER, PACK_TIER, POOL_TIER_BASE, SCATTER_TIER, TIER_COUNT, worker_main  # noqa: E402
 
 # Parameter-name prefixes of input branches that --init may add to an older checkpoint (zero-initialised).
-NEW_BRANCH_PREFIXES = ("slot_", "crumb_", "map_", "weapon.", "space_", "clock_", "entv_")
+NEW_BRANCH_PREFIXES = ("slot_", "crumb_", "map_", "weapon.", "space_", "clock_", "entv_", "kind_", "critic_")
 
 # Stats tags: generated tiers 1-7, Freedoom 8, community packs 9, real maps started near the exit 10, and the
-# curated pool 11-14 (POOL_TIER_BASE + the official category, 1-4, each pool map was labelled with).
+# curated pool 11-14 (POOL_TIER_BASE + the official category, 1-4, each pool map was labelled with), arenas 16,
+# fight-to-exit gauntlets 17 and scattered-rooms levels 18.
 POOL_CATEGORIES = 4
-STAT_TIERS = list(range(1, NEAR_TIER + 1)) + [POOL_TIER_BASE + t for t in range(1, POOL_CATEGORIES + 1)]
+STAT_TIERS = list(range(1, NEAR_TIER + 1)) + [POOL_TIER_BASE + t for t in range(1, POOL_CATEGORIES + 1)] + [ARENA_TIER, FIGHT_TIER, SCATTER_TIER]
 from doomai.tiers import OLD_TIER_COUNT  # noqa: E402  (checkpoints from before the 7-tier split: tiers 1-4)
 from doomai.maps.generate import MAX_EPISODE_TICKS, TIER_MAX_TICKS  # noqa: E402
 
@@ -73,11 +75,27 @@ def status_part(t: int, hist, difficulty, combat) -> str:
         return f"packs:exit={mean('exit'):.2f}/areas={mean('sectors'):.0f}/dead={mean('dead'):.2f}"
     if t == NEAR_TIER:
         return f"near:exit={mean('exit'):.2f}/dead={mean('dead'):.2f}"
+    if t == FIGHT_TIER:
+        return f"fight:exit={mean('exit'):.2f}/early={mean('left_early'):.2f}/dead={mean('dead'):.2f}/kills={mean('kills'):.1f}of{mean('level_enemies'):.1f}"
+    if t == ARENA_TIER:
+        return f"arena:clear={mean('exit'):.2f}/dead={mean('dead'):.2f}/l={mean('combat'):.1f}"
+    if t == SCATTER_TIER:
+        return f"scatter:exit={mean('exit'):.2f}/dead={mean('dead'):.2f}"
     return f"pool{t - POOL_TIER_BASE}:exit={mean('exit'):.2f}/dead={mean('dead'):.2f}"
 
 
 def tier_label(t: int) -> str:
+    named = {ARENA_TIER: "arena", FIGHT_TIER: "fight_exit", SCATTER_TIER: "scatter"}
+    if t in named:
+        return named[t]
     return f"pool_t{t - POOL_TIER_BASE}" if t > POOL_TIER_BASE else f"tier{t}"
+
+
+def reward_options(args) -> dict:
+    """The reward terms the flags change (doomai.envs.shaped.REWARD); the penalties are given as positive numbers."""
+    out = {"subgoal": args.subgoal, "exit_hint": args.exit_hint}
+    extra = {"shot_hit": args.shot_hit, "shot_miss": -args.shot_miss, "turn_flip": -args.turn_flip}
+    return {**out, **{k: v for k, v in extra.items() if v}}
 
 
 KL_BAND = (0.005, 0.03)
@@ -158,7 +176,8 @@ def tier_summary(hist: list) -> dict:
     for k in sorted(keys):
         vals = [s[k] for s in hist if k in s]
         out[k] = float(np.mean(vals))
-    out["timeout"] = float(np.mean([not s["exit"] and not s["dead"] for s in hist]))
+    out_of_time = lambda s: not s["exit"] and not s["dead"] and not s.get("left_early")  # noqa: E731
+    out["timeout"] = float(np.mean([out_of_time(s) for s in hist]))
     for end in ("dead", "exit"):
         sub = [s for s in hist if s[end]]
         if sub:
@@ -175,7 +194,7 @@ def tier_summary(hist: list) -> dict:
         out["dead_dry"] = float(np.mean([s.get("end_ammo", 1) <= 0 for s in dead]))
         out["dead_fist"] = float(np.mean([s.get("end_weapon", 2) <= 1 for s in dead]))
         out["dead_no_key"] = float(np.mean([s["keys"] < 0.5 for s in dead]))
-    stuck = [s for s in hist if not s["exit"] and not s["dead"]]
+    stuck = [s for s in hist if out_of_time(s)]
     if stuck:
         out["timeout_since_progress"] = float(np.mean([s.get("since_progress", 0) for s in stuck]))
         out["timeout_keys"] = float(np.mean([s["keys"] for s in stuck]))
@@ -242,6 +261,33 @@ def explore_first_step(hist, i: int, difficulty, combat, explore_raise_at: float
     return f"combat -> {combat[i]:g} (exit {rate:.2f})"
 
 
+ARENA_GAMES = 100  # arena games at the current level needed before it changes
+
+
+def arena_step(games: list, level: float) -> float:
+    """The practice arenas' next level: up a tenth above 75% cleared, down half a tenth below 35%, judged on
+    ARENA_GAMES games at the current level."""
+    current = [s for s in games if abs(s["combat"] - level) < 1e-6]
+    if len(current) < ARENA_GAMES:
+        return level
+    rate = float(np.mean([s["exit"] for s in current]))
+    if rate > 0.75:
+        return min(1.0, round(level + 0.1, 2))
+    return max(0.0, round(level - 0.05, 2)) if rate < 0.35 else level
+
+
+MASTERED_AT, FORGOTTEN_AT, MASTERED_SHARE = 0.90, 0.85, 0.25
+
+
+def auto_mix(base: list, rates: dict, mastered: set) -> list:
+    """Practice weights that keep a mastered tier at a quarter of its base weight. `rates` holds the exit rates of the
+    tiers with enough games at full level; a tier joins `mastered` (changed in place) above MASTERED_AT and leaves
+    it below FORGOTTEN_AT. explore1 spent 54% of its late practice on tiers it won 91-98% of the time."""
+    mastered |= {t for t, r in rates.items() if r > MASTERED_AT}
+    mastered -= {t for t, r in rates.items() if r < FORGOTTEN_AT}
+    return [w * (MASTERED_SHARE if t in mastered else 1.0) for t, w in enumerate(base, 1)]
+
+
 def carry_over(net, opt, checkpoint: dict, new_names: set) -> None:
     """--init from a full checkpoint: give every parameter that existed before its Adam moments back.
     A fresh Adam moves every weight by about the learning rate on its first steps, whatever the gradient,
@@ -249,18 +295,30 @@ def carry_over(net, opt, checkpoint: dict, new_names: set) -> None:
     names = [n for n, _ in net.named_parameters()]
     old_names = [n for n in names if n not in new_names]
     saved = checkpoint["optimizer"]
-    if len(saved["param_groups"][0]["params"]) != len(old_names):
+    # Switching --priv-critic off: its parameters are the last ones (doomai.critic), and their moments are dropped.
+    dropped = 0 if any(n.startswith(PREFIX) for n in names) else len(checkpoint.get("critic") or {})
+    if len(saved["param_groups"][0]["params"]) - dropped != len(old_names):
         print("  optimizer state does not line up with the old parameters; starting Adam fresh", flush=True)
         return
     params = dict(net.named_parameters())
-    for k, v in saved["state"].items():
+    old_state = {k: v for k, v in saved["state"].items() if int(k) < len(old_names)}
+    for k, v in old_state.items():
         if "exp_avg" in v and tuple(v["exp_avg"].shape) != tuple(params[old_names[int(k)]].shape):
             print("  optimizer state shapes differ from the parameters; starting Adam fresh", flush=True)
             return
     index = {n: i for i, n in enumerate(names)}
     sd = opt.state_dict()  # keeps the learning rate given now
-    sd["state"] = {index[old_names[int(k)]]: v for k, v in saved["state"].items()}
+    sd["state"] = {index[old_names[int(k)]]: v for k, v in old_state.items()}
     load_optimizer(opt, sd)
+
+
+def clip_gradients(net, limit: float) -> torch.Tensor:
+    """Limit the gradient's norm and return it (not finite if any gradient is not). The training-only critic has its own limit:
+    under a shared one, a large error of the critic would shrink the policy's step."""
+    named = list(net.named_parameters())
+    norm = torch.nn.utils.clip_grad_norm_([p for n, p in named if not n.startswith(PREFIX)], limit)
+    critic = [p for n, p in named if n.startswith(PREFIX)]
+    return norm + 0 * torch.nn.utils.clip_grad_norm_(critic, limit) if critic else norm
 
 
 def group_norms(net, grads: bool = False) -> dict:
@@ -281,7 +339,7 @@ def branch_scale(net, xt: dict, prev) -> dict:
     """Mean size of what each input branch adds to the trunk, on one minibatch: a memory whose
     output stays near zero next to the trunk is not being used."""
     sizes, hooks = {}, []
-    for name in ("trunk", "crumb_out", "space_out", "map_out", "slot_out", "map_coarse_out", "slot_memo_out", "clock_out", "entv_out"):
+    for name in ("trunk", "crumb_out", "space_out", "map_out", "slot_out", "map_coarse_out", "slot_memo_out", "clock_out", "entv_out", "kind_out"):
         mod = getattr(net, name, None)
         if mod is not None:
             hooks.append(mod.register_forward_hook(lambda m, i, o, n=name: sizes.__setitem__(n, o.detach().abs().mean())))
@@ -483,8 +541,8 @@ def load_optimizer(opt, state: dict) -> None:
 
 
 def plain_state(net) -> dict:
-    """The weights in the usual (contiguous) memory layout, whatever layout training uses on the GPU."""
-    return {k: v.contiguous() for k, v in net.state_dict().items()}
+    """The weights that play, in the usual (contiguous) memory layout, whatever layout training uses on the GPU."""
+    return {k: v.contiguous() for k, v in playing_part(net.state_dict()).items()}
 
 
 def save_atomic(obj, path: Path) -> None:
@@ -517,7 +575,7 @@ def main(argv=None) -> None:
     p.add_argument("--epochs", type=int, default=3)
     p.add_argument("--minibatches", type=int, default=4)
     p.add_argument("--lr", type=float, default=2.5e-4)
-    p.add_argument("--gamma", type=float, default=0.995)
+    p.add_argument("--gamma", type=float, default=0.998)
     p.add_argument("--lam", type=float, default=0.95)
     p.add_argument("--clip", type=float, default=0.2)
     p.add_argument("--ent", type=float, default=0.01)
@@ -543,16 +601,18 @@ def main(argv=None) -> None:
     p.add_argument("--clock", action="store_true", help="decisions-since-start input")
     p.add_argument("--ent-vel", action="store_true", help="entity input with unclipped velocities (fast projectiles)")
     p.add_argument("--teleport", action="store_true", help="clear position memories when the rays show a teleport")
+    p.add_argument("--true-pose", action="store_true", help="position memories use the game's true position instead of dead reckoning (not allowed in the competition)")
+    p.add_argument("--enemy-kind", action="store_true", help="input with the exact kind of each visible enemy, from the game's true state (the normal input only says melee, hitscan or projectile)")
     p.add_argument("--entity-range", type=float, default=4.0, help="landmark distance cap for entities, in 1024-unit steps (1.0 before main10)")
     p.add_argument("--eval-every", type=int, default=200, help="score a snapshot on validation levels every N updates in the background (0 = off)")
     p.add_argument("--eval-procs", type=int, default=3)
-    p.add_argument("--eval-per-tier", type=int, default=10)
+    p.add_argument("--eval-per-tier", type=int, default=40, help="levels per tier in background validation (default 40)")
     p.add_argument("--shipped-score", type=float, default=0.0, help="validation score of the shipped agent, drawn as a reference line")
     p.add_argument("--subgoal", type=float, default=0.0, help="subgoal shaping scale per grid cell of progress (training only; 0 = off)")
     p.add_argument("--raise-at", type=float, default=0.6, help="raise a tier's difficulty when its rolling exit rate passes this")
     p.add_argument("--hard-share", type=float, default=0.0, help="share of practice levels generated at full difficulty")
     p.add_argument("--fire-mask", action="store_true", help="block ATTACK when no enemy is in view (action mask from observation fields)")
-    p.add_argument("--freedoom-share", type=float, default=0.0, help="share of practice episodes on real Freedoom 2 levels MAP01-MAP20 (logged as tier5)")
+    p.add_argument("--freedoom-share", type=float, default=0.0, help="share of practice episodes on real Freedoom maps, Freedoom 2 MAP01-28 and Freedoom 1 (logged as tier 8)")
     p.add_argument("--freedoom-maps", default="", help="comma list of real maps practice may use (MAP01.. from Freedoom 2, E1M1.. from Freedoom 1); empty = all practice maps")
     p.add_argument("--mechanics-share", type=float, default=0.0, help="share of tier 2-4 practice levels with lifts, remote switches and gates, and teleporters")
     p.add_argument("--gauntlet-ammo", type=int, default=0, help="extra ammo pickups added to every tier 5-7 practice level (test levels unchanged)")
@@ -563,9 +623,17 @@ def main(argv=None) -> None:
     p.add_argument("--combat-step", type=float, default=0.1, help="explore-first: combat level added per raise")
     p.add_argument("--combat-games", type=int, default=50, help="explore-first: games at a tier's current combat level needed before it changes")
     p.add_argument("--start-combat", type=float, nargs=TIER_COUNT, default=None, help="explore-first: per-tier combat levels to start from (also overrides a resumed checkpoint's)")
+    p.add_argument("--arena-share", type=float, default=0.0, help="share of practice games in closed arenas won only by killing everything, with their own level that rises as they are cleared (logged as tier 16); 0 = off")
+    p.add_argument("--fight-exit-share", type=float, default=0.0, help="share of gauntlet practice (tiers 5-7) where the exit pays in proportion to the enemies killed, in full from 75 percent of them (logged as tier 17); 0 = off")
+    p.add_argument("--scatter-share", type=float, default=0.0, help="share of tier 2-7 practice levels in the second level style, scattered rooms with loops and varied looks (logged as tier 18, also played in background validation); 0 = off")
+    p.add_argument("--auto-mix", action="store_true", help="cut a tier's practice weight to a quarter while its exit rate at full level is above 90 percent, until it falls below 85")
     p.add_argument("--exit-hint", type=float, default=0.0, help="real maps: reward per 64 units closer to an exit along the map (training only)")
-    p.add_argument("--near-exit", type=float, default=0.0, help="share of real-map practice games started near the exit (needs --exit-hint; logged as tier8)")
-    p.add_argument("--packs", action="store_true", help="also practise on the community map packs in doomai.realmaps (counts toward --freedoom-share, logged as tier7)")
+    p.add_argument("--shot-hit", type=float, default=0.0, help="reward for a decision whose shots hurt an enemy (try 0.05; damage dealt already pays about as much)")
+    p.add_argument("--shot-miss", type=float, default=0.0, help="penalty for a decision whose shots hurt nothing, as a positive number (try 0.02)")
+    p.add_argument("--turn-flip", type=float, default=0.0, help="penalty for turning straight back the other way, as a positive number (try 0.02)")
+    p.add_argument("--priv-critic", action="store_true", help="the value estimate also sees the true state (way to the next goal, enemies left, time used); training only, the policy never sees it and it is not saved with the playing weights (needs --subgoal)")
+    p.add_argument("--near-exit", type=float, default=0.0, help="share of real-map practice games started near the exit (needs --exit-hint; logged as tier 10)")
+    p.add_argument("--packs", action="store_true", help="also practise on the community map packs in doomai.realmaps (counts toward --freedoom-share, logged as tier 9)")
     p.add_argument("--real-skill-p", type=float, nargs=3, default=None, help="chance of skill 1, 2 and 3 on real maps in practice (default 0.1 0.2 0.7)")
     p.add_argument("--aim-mask", action="store_true", help="fire only when an enemy is near the crosshair (needs --fire-mask)")
     p.add_argument("--use-release", action="store_true", help="long USE cooldown only after pressing at a door; elsewhere just one decision to release (needed for exit switches)")
@@ -582,6 +650,12 @@ def main(argv=None) -> None:
     args = p.parse_args(argv)
     if args.rollout % args.chunk:
         p.error(f"--rollout ({args.rollout}) must be a multiple of --chunk ({args.chunk})")
+    if min(args.shot_hit, args.shot_miss, args.turn_flip) < 0:
+        p.error("--shot-hit, --shot-miss and --turn-flip take positive numbers")
+    if not 0 <= args.scatter_share < 1:
+        p.error("--scatter-share must be at least 0 and below 1: the other games are what raises each tier's difficulty")
+    if args.priv_critic and args.subgoal <= 0:
+        p.error("--priv-critic needs --subgoal above 0: both read the way to the next goal")
 
     torch.set_num_threads(1)
     torch.manual_seed(args.seed)
@@ -604,8 +678,8 @@ def main(argv=None) -> None:
     config = {"slots": args.slots, "hidden": 256, "fire_mask": args.fire_mask, "entity_range": args.entity_range, "crumbs": args.crumbs, "map": args.map,
               "weapon": args.weapon, "space": args.space, "use_release": args.use_release, "aim_mask": args.aim_mask,
               "coarse_map": args.coarse_map, "memo": args.memo, "clock": args.clock, "ent_vel": args.ent_vel, "teleport": args.teleport,
-              "weapon_mask": args.weapon_mask, "rnn": "lstm" if args.lstm else "gru"}
-    net = DoomNet.from_config(config).to(device)
+              "true_pose": args.true_pose, "enemy_kind": args.enemy_kind, "weapon_mask": args.weapon_mask, "rnn": "lstm" if args.lstm else "gru"}
+    net = (TruthCriticNet if args.priv_critic else DoomNet).from_config(config).to(device)
     if device.type == "cuda":
         # Channels-last convolutions: cuDNN's tensor-core kernels use this layout, so it stops converting the
         # screen and map activations back and forth (about 10% of each update). Same weights and results;
@@ -630,14 +704,21 @@ def main(argv=None) -> None:
     weights = mp.Array("d", [0.0] * TIER_COUNT, lock=False)
     # Explore-first: per-tier combat level (0 = no enemies, 1 = normal); None keeps normal enemies everywhere.
     combat = mp.Array("d", [0.0] * TIER_COUNT, lock=False) if args.explore_first else None
+    arena = mp.Array("d", [0.0], lock=False) if args.arena_share > 0 else None  # the practice arenas' level
     tw = args.tier_weights or [1.0] * len(args.tiers)
     for t, w in zip(args.tiers, tw):
         weights[t - 1] = w
     ret_norm = RunningStd()
     if args.resume:
         ck = torch.load(args.resume, map_location=device, weights_only=False)
-        net.load_state_dict(ck["model"])
-        load_optimizer(opt, ck["optimizer"])
+        switched = bool(ck.get("critic")) != args.priv_critic
+        missing, unexpected = net.load_state_dict({**ck["model"], **(ck.get("critic") or {} if args.priv_critic else {})}, strict=not switched)
+        if switched:  # --priv-critic is new to this run, or no longer wanted: everything else carries on
+            if unexpected or any(not k.startswith(PREFIX) for k in missing):
+                raise RuntimeError(f"--resume mismatch: missing {missing}, unexpected {unexpected}")
+            carry_over(net, opt, ck, set(missing))
+        else:
+            load_optimizer(opt, ck["optimizer"])
         for group in opt.param_groups:
             group["lr"] = args.lr  # a resumed run uses the --lr given now, not the one saved
         update, total_steps = ck["update"], ck["steps"]
@@ -647,6 +728,8 @@ def main(argv=None) -> None:
             # New tiers start with no enemies and ramp up like the others.
             for i, c in enumerate(widen_tiers(ck.get("combat"), 0.0) or [0.0] * TIER_COUNT):
                 combat[i] = c
+        if arena is not None:
+            arena[0] = ck.get("arena") or 0.0
         ret_norm.mean, ret_norm.var, ret_norm.count = ck["ret_norm"]
         print(f"resumed {args.resume} at update {update}, {total_steps} steps", flush=True)
         if len(ck["difficulty"]) == OLD_TIER_COUNT:
@@ -654,7 +737,8 @@ def main(argv=None) -> None:
                   + ("" if combat is None else f", combat {list(combat[:])}"), flush=True)
     elif args.init:
         state = torch.load(args.init, map_location=device, weights_only=False)
-        missing, unexpected = net.load_state_dict(state["model"] if "model" in state else state, strict=False)
+        old = {**state["model"], **(state.get("critic", {}) if args.priv_critic else {})} if "model" in state else state
+        missing, unexpected = net.load_state_dict(old, strict=False)
         if unexpected or any(not k.startswith(NEW_BRANCH_PREFIXES) for k in missing):
             raise RuntimeError(f"--init mismatch: missing {missing}, unexpected {unexpected}")
         print(f"initialised from {args.init}; new parameters: {missing}", flush=True)
@@ -674,11 +758,13 @@ def main(argv=None) -> None:
     for stale in Path(map_dir).glob("*.wad"):
         stale.unlink(missing_ok=True)
     workers = Workers(args.workers, args.envs_per_worker, difficulty, weights, args.seed * 1000, map_dir,
-                      reward={"subgoal": args.subgoal, "exit_hint": args.exit_hint}, hard_share=args.hard_share, freedoom_share=args.freedoom_share,
+                      reward=reward_options(args), hard_share=args.hard_share, freedoom_share=args.freedoom_share,
                       tracker_cfg=config,
                       practice={"mechanics_share": args.mechanics_share, "gauntlet_ammo": args.gauntlet_ammo,
                                 "packs": args.packs, "real_skill_p": args.real_skill_p, "near_exit": args.near_exit,
                                 "freedoom_maps": [m.strip().upper() for m in args.freedoom_maps.split(",") if m.strip()],
+                                "fight_exit_share": args.fight_exit_share, "scatter_share": args.scatter_share, "truth": args.priv_critic,
+                                **({"arena_share": args.arena_share, "arena_level": arena} if arena is not None else {}),
                                 **({"pool_share": args.pool_share, "pool_tiers": args.pool_tiers, "pool_exit_hint": args.pool_exit_hint,
                                     "pool_manifest": args.pool_manifest} if args.pool_share > 0 else {})}, combat=combat, shm_obs=not args.pipe_obs)
     W, P = args.workers, args.envs_per_worker
@@ -701,9 +787,10 @@ def main(argv=None) -> None:
 
     tier_hist = {t: deque(maxlen=100) for t in STAT_TIERS}
     # Curriculum samples (start update, exit, combat) per generated tier; see settled_games.
-    curr_hist = {t: deque(maxlen=5000) for t in args.tiers}
-    curr_since = {t: float(update) for t in args.tiers}
-    longest = {t: tier_wait(t, T) for t in args.tiers}  # updates a tier's longest game can last
+    judged = [*args.tiers, *([ARENA_TIER] if arena is not None else [])]
+    curr_hist = {t: deque(maxlen=5000) for t in judged}
+    curr_since = {t: float(update) for t in judged}
+    longest = {t: tier_wait(t, T) for t in judged}  # updates a tier's longest game can last
     recent = deque(maxlen=200)
     skipped, restarts_total = 0, 0
     start = time.time()
@@ -712,8 +799,25 @@ def main(argv=None) -> None:
     ent_coef = float(ck.get("ent_coef", args.ent)) if args.resume else args.ent
     if args.init and not args.resume and isinstance(state, dict) and "ent_coef" in state:
         ent_coef = float(state["ent_coef"])
+    base_mix, mastered = list(weights[:]), set()  # --auto-mix: the weights asked for, and the tiers cut down from them
     mix_seen = None
     evaluator = None
+
+    def checkpoint() -> dict:
+        return {
+            "model": plain_state(net),
+            "critic": critic_part(net.state_dict()),
+            "optimizer": opt.state_dict(),
+            "update": update,
+            "steps": total_steps,
+            "difficulty": list(difficulty[:]),
+            "combat": None if combat is None else list(combat[:]),
+            "arena": None if arena is None else arena[0],
+            "ret_norm": (ret_norm.mean, ret_norm.var, ret_norm.count),
+            "ent_coef": ent_coef,
+            "args": vars(args),
+        }
+
     while time.time() < deadline and (not args.max_updates or update < args.max_updates):
         mix_file = run_dir / "tier_weights.json"
         if mix_file.exists() and mix_file.stat().st_mtime != mix_seen:
@@ -724,6 +828,9 @@ def main(argv=None) -> None:
                     raise ValueError(f"weights needs {TIER_COUNT} numbers, one per tier, got {len(mix['weights'])}")
                 for t, w in zip(range(1, TIER_COUNT + 1), mix["weights"]):
                     weights[t - 1] = float(w)
+                base_mix = list(weights[:])
+                if args.auto_mix:
+                    weights[:] = auto_mix(base_mix, {}, mastered)
                 print(f"update {update}: practice mix now {list(weights[:])} ({mix.get('reason', '')})", flush=True)
             except (json.JSONDecodeError, KeyError, OSError, ValueError) as e:
                 print(f"update {update}: ignored tier_weights.json ({e})", flush=True)
@@ -862,6 +969,8 @@ def main(argv=None) -> None:
                 ratio = torch.exp(lp - old)
                 pg = -torch.min(ratio * a, ratio.clamp(1 - args.clip, 1 + args.clip) * a).mean()
                 vf = 0.5 * (val - ret).pow(2).mean()
+                if args.priv_critic:  # val trains only the critic; the network's own value learns as it always did
+                    vf = vf + 0.5 * (net.own_value - ret).pow(2).mean()
                 loss = pg + args.vf * vf - ent_coef * ent.mean()
                 if not torch.isfinite(loss):
                     bad_update = True
@@ -874,7 +983,7 @@ def main(argv=None) -> None:
                         diag_heads = [(-(torch.log_softmax(part, -1).exp() * torch.log_softmax(part, -1)).sum(-1)).mean() for part in split_logits(logits)]
                         diag_heads = torch.stack(diag_heads).tolist()
                         diag_batch = (xt, prev_b[t_idx, b_idx])
-                grad = torch.nn.utils.clip_grad_norm_(net.parameters(), args.max_grad)
+                grad = clip_gradients(net, args.max_grad)
                 if not torch.isfinite(grad):
                     bad_update = True
                     opt.zero_grad(set_to_none=True)
@@ -912,6 +1021,7 @@ def main(argv=None) -> None:
                     "grad_norm": diag_grads, "weight_norm": group_norms(net),
                     "branch_scale": branch_scale(net, *diag_batch),
                     "difficulty": list(difficulty[:]), "combat": None if combat is None else list(combat[:]), "tier_weights": list(weights[:]),
+                    "arena": None if arena is None else arena[0],
                     "tiers": {str(t): tier_summary(list(tier_hist[t])) for t in tier_hist if tier_hist[t]},
                 }
                 for n, c in diag["action_share"].items():
@@ -938,6 +1048,23 @@ def main(argv=None) -> None:
                 elif rate < 0.15 and difficulty[tier - 1] > 0.0:
                     difficulty[tier - 1] = max(0.0, difficulty[tier - 1] - 0.05)
                     hist.clear()
+
+        settled = lambda t: settled_games(curr_hist[t], curr_since[t], update, longest[t])  # noqa: E731
+        if arena is not None:
+            level = arena_step(settled(ARENA_TIER), arena[0])
+            if level != arena[0]:
+                print(f"update {update}: arenas level {arena[0]:g} -> {level:g}", flush=True)
+                arena[0] = level
+                tier_hist[ARENA_TIER].clear()
+                curr_hist[ARENA_TIER].clear()
+                curr_since[ARENA_TIER] = float(update)
+        if args.auto_mix:
+            full = [t for t in args.tiers if difficulty[t - 1] >= 1.0 and (combat is None or combat[t - 1] >= 1.0)]
+            rates = {t: float(np.mean([s["exit"] for s in g])) for t in full if len(g := settled(t)) >= 100}
+            known = set(mastered)
+            weights[:] = auto_mix(base_mix, rates, mastered)
+            if mastered != known:
+                print(f"update {update}: mastered tiers {sorted(mastered)}, practice mix now {[round(x, 3) for x in weights[:]]}", flush=True)
 
         elapsed = time.time() - start
         sps = T * B / (time.time() - t0)
@@ -997,18 +1124,7 @@ def main(argv=None) -> None:
                 flush=True,
             )
         if update % args.save_every == 0:
-            ck = {
-                "model": plain_state(net),
-                "optimizer": opt.state_dict(),
-                "update": update,
-                "steps": total_steps,
-                "difficulty": list(difficulty[:]),
-                "combat": None if combat is None else list(combat[:]),
-                "ret_norm": (ret_norm.mean, ret_norm.var, ret_norm.count),
-                "ent_coef": ent_coef,
-                "args": vars(args),
-            }
-            save_atomic(ck, run_dir / "latest.pt")
+            save_atomic(checkpoint(), run_dir / "latest.pt")
             if update % (args.save_every * 10) == 0:
                 save_atomic(plain_state(net), run_dir / f"model_u{update}.pt")
         if args.eval_every and update % args.eval_every == 0 and evaluator is None:
@@ -1020,6 +1136,7 @@ def main(argv=None) -> None:
                 ["nice", "-n", "10", sys.executable, "-m", "doomai.evaluate", "--weights", str(snap), "--split", "val",
                  "--per-tier", str(args.eval_per_tier), "--procs", str(args.eval_procs), "--out", str(out)]
                 + (["--freedoom-maps", "29", "32"] if args.eval_freedoom else [])
+                + (["--scatter", str(args.eval_per_tier)] if args.scatter_share else [])
                 + (["--pool", str(args.eval_pool)] + (["--pool-manifest", args.pool_manifest] if args.pool_manifest else []) if args.eval_pool else []),
                 cwd=str(REPO), env=dict(os.environ, PYTHONPATH=str(REPO / "training")),
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
@@ -1037,22 +1154,11 @@ def main(argv=None) -> None:
                 if "freedoom2" in summary:
                     for key in ("exit", "dead", "kills", "sectors", "doors_opened"):
                         w.add_scalar(f"eval/freedoom_{key}", summary["freedoom2"][key], ev_update)
-                for key in [k for k in summary if k.startswith("pool")]:
+                for key in [k for k in summary if k.startswith("pool") or k == "scatter"]:
                     w.add_scalar(f"eval/{key}_exit", summary[key]["exit"], ev_update)
-                print(f"validation score at update {ev_update}: {summary['score']}", flush=True)
+                print(f"validation score at update {ev_update}: {summary['score']} (+-{summary['score_noise']})", flush=True)
 
-    ck = {
-        "model": plain_state(net),
-        "optimizer": opt.state_dict(),
-        "update": update,
-        "steps": total_steps,
-        "difficulty": list(difficulty[:]),
-        "combat": None if combat is None else list(combat[:]),
-        "ret_norm": (ret_norm.mean, ret_norm.var, ret_norm.count),
-        "ent_coef": ent_coef,
-        "args": vars(args),
-    }
-    save_atomic(ck, run_dir / "latest.pt")
+    save_atomic(checkpoint(), run_dir / "latest.pt")
     save_atomic(plain_state(net), run_dir / "model.pt")
     workers.close()
     writer.close()

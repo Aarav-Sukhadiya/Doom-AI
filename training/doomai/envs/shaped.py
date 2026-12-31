@@ -1,8 +1,8 @@
 """Training environment: the official DoomEnv plus our shaped reward (PRD section C5).
 
-Observations are untouched: the policy sees exactly what act() sees at evaluation. Every reward term
-is computed from privileged_state(), sector_polygons() and engine game variables, which the rules
-allow for training-time shaping. Per-term rewards are returned in info["reward_terms"] for logging.
+Observations are the official ones plus "pose", the player's true position, and "enemy_name", the names of the
+visible enemies, which only trackers with true_pose and enemy_kind read. Every reward term is computed from privileged_state(), sector_polygons() and engine game
+variables. Per-term rewards are returned in info["reward_terms"] for logging.
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ import numpy as np
 import vizdoom as vd
 
 from doom_env import spaces as S
-from doom_env.wrapper import DoomEnv
+from doom_env.wrapper import GAME_VARIABLES, DoomEnv
 
 from doomai.envs.exithint import held_colours
 
@@ -47,6 +47,11 @@ REWARD = {
     "dodge": 0.02,
     "cornered": -0.003,
     "idle_fire": -0.02,
+    # Off unless asked for (--shot-hit, --shot-miss, --turn-flip). damage_dealt already pays about 0.05 for a bullet
+    # that lands and ammo_used charges 0.02 for every one, so shot_miss and turn_flip are what these add.
+    "shot_hit": 0.0,  # a decision whose shots hurt something
+    "shot_miss": 0.0,  # a decision whose shots hurt nothing (guns that hit at once: not rockets or plasma)
+    "turn_flip": 0.0,  # turning one way right after turning the other way
     "living": -0.001,
     "subgoal": 0.0,
     "subgoal_exit_boost": 2.0,
@@ -64,9 +69,17 @@ AMMO_SLICE = slice(S.VITALS_INDEX["ammo_bullets"], S.VITALS_INDEX["ammo_cells"] 
 ENEMY_TYPES = np.array([i for i, t in enumerate(S.ENTITY_TYPES) if t.startswith("enemy")])
 SELECTED_AMMO = S.VITALS_INDEX["selected_weapon_ammo"]
 SELECTED_WEAPON = S.VITALS_INDEX["selected_weapon"]
+SLOW_WEAPONS = (5, 6, 7)  # rockets, plasma and the BFG land some decisions after the shot
+POSE_VARS = [GAME_VARIABLES.index(v) for v in (vd.GameVariable.POSITION_X, vd.GameVariable.POSITION_Y, vd.GameVariable.ANGLE)]
 HEALTH = S.VITALS_INDEX["health"]
 AMMO_LOW = np.array([40.0, 8.0, 4.0, 40.0], np.float32)  # bullets, shells, rockets, cells: below this counts as running low
 HEALTH_LOW = 60.0
+
+
+# What true_state() returns, for the training-only critic (doomai.critic): the way to the next goal (generated levels;
+# real maps with an exit hint give only the distance), then the state of the game. Directions are the player's own.
+TRUTH = ("route", "want_key", "want_lock", "want_exit", "distance", "stages_left", "ahead_forward", "ahead_right", "goal_forward", "goal_right",
+         "explored", "time_used", "health", "enemies_left")
 
 
 def need(prev, low) -> np.ndarray:
@@ -82,6 +95,10 @@ KEY_COLOUR = ("blue", "yellow", "red", "blue", "yellow", "red")  # vitals key_* 
 LOCK_COLOUR = {1: "red", 2: "blue", 3: "yellow", 4: "red", 5: "blue", 6: "yellow", 129: "red", 130: "blue", 131: "yellow"}
 ARMOR = S.VITALS_INDEX["armor"]
 KEY_SLICE = slice(S.VITALS_INDEX["key_blue_card"], S.VITALS_INDEX["key_red_skull"] + 1)
+
+
+def _is_enemy(etype: np.ndarray) -> np.ndarray:
+    return (etype >= ENEMY_TYPES[0]) & (etype <= ENEMY_TYPES[-1])
 
 
 class SectorLocator:
@@ -117,11 +134,19 @@ class SectorLocator:
 
 
 class ShapedDoomEnv(DoomEnv):
-    def __init__(self, *args, reward: dict | None = None, subgoal_grid: str | None = None, auto_ticks: bool = False, **kwargs):
+    def __init__(self, *args, reward: dict | None = None, subgoal_grid: str | None = None, auto_ticks: bool = False, clear_to_win: bool = False,
+                 exit_kill_share: float = 0.0, **kwargs):
         """auto_ticks (real maps): replace episode_ticks with a cap sized to the map's route to the exit
         (ExitHint.ticks, or TICKS_NO_ROUTE when the map has no hint); a practice start near the exit gets a
-        cap sized to the walk left from there. Every real-map caller sets it; there is no fixed real-map cap."""
+        cap sized to the walk left from there. Every real-map caller sets it; there is no fixed real-map cap.
+        clear_to_win (practice arenas): killing every monster ends the game as a win, paid and counted like an exit.
+        exit_kill_share (practice gauntlets): the exit reward grows with the enemies killed and is full from this share of them;
+        leaving with fewer counts as left_early, not as an exit. 0 = every exit pays in full."""
         super().__init__(*args, **kwargs)
+        self.clear_to_win = clear_to_win
+        self._monsters_left = 0
+        self.exit_kill_share = exit_kill_share
+        self._monsters = 0
         self.reward_cfg = dict(REWARD, **(reward or {}))
         self._locator: SectorLocator | None = None
         self._subgoals = None
@@ -152,6 +177,40 @@ class ShapedDoomEnv(DoomEnv):
         self.start_dist = -1.0
         self._warped = False
 
+    def _observe(self, state, first: bool = False) -> dict:
+        """The official observation plus "pose", the true (x, y, angle), and "enemy_name", the class name of each visible
+        enemy; only trackers with true_pose and enemy_kind read them."""
+        obs = super()._observe(state, first=first)
+        obs["pose"] = np.array([self._last_vars[i] for i in POSE_VARS], np.float64)
+        obs["enemy_name"] = self._enemy_names(state, obs)
+        if self.clear_to_win:
+            self._monsters_left = sum(o.category == "Monster" for o in state.objects)  # the dead turn into "Gore"
+        if first:
+            self._monsters = sum(o.category == "Monster" for o in state.objects)
+        return obs
+
+    def _exit_credit(self, kills: int) -> float:
+        """Share of the exit reward that leaving now earns: all of it unless exit_kill_share asks for kills first."""
+        if self.exit_kill_share <= 0 or self._monsters == 0:
+            return 1.0
+        return min(1.0, kills / self._monsters / self.exit_kill_share)
+
+    def _enemy_names(self, state, obs: dict) -> list[str]:
+        """The class name of the monster behind each entity row, "" for other rows, matched by true position."""
+        ents = obs["visible_entities"]
+        names = [""] * len(ents["mask"])
+        rows = np.flatnonzero((ents["mask"] > 0) & _is_enemy(ents["entity_type"]))
+        if len(rows):
+            px, py, angle = obs["pose"]
+            dist, sin, cos = ents["features"][rows, :3].astype(np.float64).T
+            heading = np.radians(angle) + np.arctan2(sin, cos)
+            x, y = px + S.RAY_RANGE * dist * np.cos(heading), py + S.RAY_RANGE * dist * np.sin(heading)
+            monsters = [(o.position_x, o.position_y, o.name) for o in state.objects if o.category == "Monster"]
+            at = np.array([m[:2] for m in monsters])
+            for row, k in zip(rows, np.argmin((at[:, 0, None] - x) ** 2 + (at[:, 1, None] - y) ** 2, axis=0)):
+                names[row] = monsters[k][2]
+        return names
+
     def _set_ticks(self, ticks: int) -> None:
         self.episode_ticks = int(ticks)
         self._game.set_episode_timeout(self.episode_ticks)
@@ -171,6 +230,28 @@ class ShapedDoomEnv(DoomEnv):
         if self._subgoals is None:
             return 0.0
         return self._subgoals.potential(st["x"], st["y"], vitals, self._opened_locks())
+
+    def true_state(self) -> np.ndarray:
+        """The TRUTH numbers for the current state, each roughly between -1 and 1. Training only: the critic reads them,
+        never the policy."""
+        st, vitals = self.privileged_state(), self._last_obs["vitals"]
+        t = dict.fromkeys(TRUTH, 0.0)
+        way = None if self._subgoals is None else self._subgoals.way(st["x"], st["y"], vitals, self._opened_locks())
+        if way is not None:
+            goal = "want_exit" if way["goal"] == "exit" else "want_key" if way["goal"] in "rby" else "want_lock"  # a lock, gate or switch
+            t.update({"route": 1.0, goal: 1.0, "distance": min(way["cells"], 200) / 50, "stages_left": (len(self._subgoals.stages) - 1 - way["stage"]) / 6})
+            a = np.radians(st["angle"])
+            for name, (x, y) in (("ahead", way["ahead"]), ("goal", way["at"])):
+                dx, dy = x - st["x"], y - st["y"]
+                far = max(1.0, float(np.hypot(dx, dy)))
+                t[f"{name}_forward"] = (dx * np.cos(a) + dy * np.sin(a)) / far
+                t[f"{name}_right"] = (dx * np.sin(a) - dy * np.cos(a)) / far
+        elif self._hint_phi is not None:
+            t.update(want_exit=1.0, distance=min(-self._hint_phi / CELL, 200) / 50)
+        floor = 400 if self._subgoals is None else self._subgoals.floor_cells
+        t.update(explored=min(1.0, len(self._cells_seen) / floor), time_used=min(1.0, st["tic"] / max(1, self.episode_ticks)),
+                 health=max(0.0, st["health"]) / 100, enemies_left=min(3.0, max(0, self._monsters - st["kills"]) / 10))
+        return np.array([t[k] for k in TRUTH], np.float32)
 
     def _near_exit_start(self) -> float:
         """Practice only (real maps): move the player to a pickup or start spot about NEAR_EXIT units of
@@ -260,6 +341,7 @@ class ShapedDoomEnv(DoomEnv):
             "weapons": self._weapons_owned(),
             "slots": self._weapon_slots(),
             "in_hand": float(obs["vitals"][SELECTED_WEAPON]),
+            "turn": 0,
         }
         self.pickups = 0
         self.futile_uses = 0
@@ -268,7 +350,8 @@ class ShapedDoomEnv(DoomEnv):
         # Diagnostics only (logged, never rewarded): why games end the way they do.
         self._diag = {"dry_steps": 0, "low_hp_steps": 0, "fist_fights": 0, "enemy_steps": 0, "min_health": float(obs["vitals"][HEALTH]),
                       "health_gained": 0.0, "ammo_gained": 0.0, "ammo_spent": 0.0, "dealt": 0.0, "taken": 0.0, "use_presses": 0,
-                      "weapon_switches": 0, "weapon_pickups": 0, "better_pickups": 0, "max_stall": 0, "first_key_step": -1.0, "last_progress_step": 0}
+                      "weapon_switches": 0, "weapon_pickups": 0, "better_pickups": 0, "max_stall": 0, "first_key_step": -1.0, "last_progress_step": 0,
+                      "shots": 0, "shots_hit": 0, "turn_flips": 0}
         self._stall = 0
         self._threat = self._incoming(obs)
         self._visit(st)
@@ -324,7 +407,7 @@ class ShapedDoomEnv(DoomEnv):
     def _sees_enemy(obs) -> bool:
         ents = obs["visible_entities"]
         mask = np.asarray(ents["mask"]) > 0
-        return bool(np.isin(np.asarray(ents["entity_type"])[mask], ENEMY_TYPES).any())
+        return bool(_is_enemy(np.asarray(ents["entity_type"])[mask]).any())
 
     def _visit(self, st) -> tuple[int, float]:
         sector = self._locator.locate(st["x"], st["y"])
@@ -339,6 +422,9 @@ class ShapedDoomEnv(DoomEnv):
 
     def step(self, action):
         obs, _, terminated, truncated, info = super().step(action)
+        if self.clear_to_win and not (terminated or truncated) and self._monsters_left == 0:
+            terminated = self._exit_reached = True
+            info = self._info()
         self.episode_steps += 1
         cfg = self.reward_cfg
         st = self.privileged_state()
@@ -355,6 +441,14 @@ class ShapedDoomEnv(DoomEnv):
         terms["key"] = cfg["key"] * float(np.sum((keys > 0.5) & (self._prev["keys"] < 0.5)))
         ammo = obs["vitals"][AMMO_SLICE]
         terms["ammo_used"] = cfg["ammo_used"] * float(np.sum(np.maximum(0.0, self._prev["ammo"] - ammo)))
+        # At most one hit or miss per decision, judged by the ammo spent and the damage dealt in it.
+        shot = bool(np.any(ammo < self._prev["ammo"]))
+        landed = shot and dealt_now > self._prev["damage_dealt"]
+        terms["shot_hit"] = cfg["shot_hit"] * landed
+        terms["shot_miss"] = cfg["shot_miss"] * (shot and not landed and self._prev["in_hand"] not in SLOW_WEAPONS)
+        turn = int(np.asarray(action)[5]) - int(np.asarray(action)[4])
+        flipped = turn * self._prev["turn"] < 0
+        terms["turn_flip"] = cfg["turn_flip"] * flipped
         alive = not st["dead"]
         health, armor = float(obs["vitals"][HEALTH]), float(obs["vitals"][ARMOR])
         weapons = self._weapons_owned()
@@ -418,8 +512,9 @@ class ShapedDoomEnv(DoomEnv):
                 terms["exit_hint"] = float(np.clip(cfg["exit_hint"] * (phi - self._hint_phi) / CELL, -1.0, 1.0))
             self._hint_phi = phi
         left = max(0.0, 1.0 - st["tic"] / max(1, st["episode_ticks"]))
+        credit = self._exit_credit(st["kills"]) if info["exit_reached"] else 0.0
         if info["exit_reached"]:
-            terms["exit"] = cfg["exit"] + cfg["exit_health_bonus"] * max(0.0, st["health"]) / 100.0 + cfg["exit_time_bonus"] * left
+            terms["exit"] = credit * (cfg["exit"] + cfg["exit_health_bonus"] * max(0.0, st["health"]) / 100.0 + cfg["exit_time_bonus"] * left)
         if st["dead"]:
             terms["death"] = cfg["death"] + cfg["death_early"] * left
 
@@ -435,6 +530,9 @@ class ShapedDoomEnv(DoomEnv):
         d["dealt"] += max(0.0, dealt_now - self._prev["damage_dealt"])
         d["taken"] += max(0.0, taken)
         d["enemy_steps"] += int(seen)
+        d["shots"] += int(shot)
+        d["shots_hit"] += int(landed)
+        d["turn_flips"] += int(flipped)
         d["fist_fights"] += int(bool(act[6]) and obs["vitals"][SELECTED_WEAPON] <= 1 and seen)
         d["use_presses"] += int(bool(act[7]))
         d["weapon_switches"] += int(bool(act[8]))
@@ -448,14 +546,15 @@ class ShapedDoomEnv(DoomEnv):
         if terms["key"] > 0 or terms["door"] > 0 or terms["locked_door"] > 0 or terms.get("new_sector", 0) > 0:
             d["last_progress_step"] = self.episode_steps
         self._prev.update(kills=st["kills"], damage_taken=st["damage_taken"], damage_dealt=dealt_now, keys=keys.copy(), ammo=ammo.copy(),
-                          health=health, armor=armor, weapons=weapons, slots=slots, in_hand=float(obs["vitals"][SELECTED_WEAPON]))
+                          health=health, armor=armor, weapons=weapons, slots=slots, in_hand=float(obs["vitals"][SELECTED_WEAPON]), turn=turn)
         for k, v in terms.items():
             self.episode_terms[k] = self.episode_terms.get(k, 0.0) + v
         info = dict(info, reward_terms=terms)
         if terminated or truncated:
             info["episode_terms"] = dict(self.episode_terms)
             info["episode_stats"] = {
-                "exit": float(info["exit_reached"]),
+                "exit": float(credit >= 1.0),
+                "left_early": float(info["exit_reached"] and credit < 1.0),
                 "dead": float(st["dead"]),
                 "kills": float(st["kills"]),
                 "sectors": float(len(self._sectors_seen - {-1})),

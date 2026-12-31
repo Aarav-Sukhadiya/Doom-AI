@@ -53,6 +53,12 @@ HIGH = 96  # floor height of "=" areas and of a raised lift
 LIFT_TAG, GATE_TAG, TELEPORT_TID = 10, 20, 1
 SWITCH_TEXTURE = {"X": "SW1EXIT", "S": "SW1BRN1"}
 
+# Looks of scattered-room levels (compile_grid's looks): floors at most one step up from the corridors, which stay at 0.
+CEILINGS = ("CEIL1_1", "CEIL3_3", "CEIL3_5", "CEIL4_2", "CEIL5_1", "FLAT20")
+FLOOR_HEIGHTS = (0, 0, 8, 16, 24)
+HEAD_ROOM = (96, 112, 128, 160, 192)
+LIGHTS = tuple(range(112, 256, 16))
+
 SOLID = {"#", "X", "S"}
 KNOWN = SOLID | set(DOOR_STYLE) | set(THINGS) | {".", "E", "T", "L", "=", "G"}
 
@@ -126,8 +132,9 @@ def _levels(cells: list[str]) -> list[list[int]]:
     return level
 
 
-def _sectors(cells: list[str], level: list[list[int]] | None = None) -> tuple[list[list[int]], list[tuple[str, str]]]:
+def _sectors(cells: list[str], level: list[list[int]] | None = None, region: list[list[int]] | None = None) -> tuple[list[list[int]], list[tuple[str, str]]]:
     rows, cols = len(cells), len(cells[0])
+    region = region or [[0] * cols for _ in range(rows)]
     level = level or [[0] * cols for _ in range(rows)]
     owner = [[-1] * cols for _ in range(rows)]
     groups: list[tuple[str, str]] = []
@@ -147,22 +154,56 @@ def _sectors(cells: list[str], level: list[list[int]] | None = None) -> tuple[li
                     if not (0 <= ny < rows and 0 <= nx < cols) or owner[ny][nx] >= 0:
                         continue
                     nch = cells[ny][nx]
-                    same = _kind(nch) == kind and (kind != "door" or nch == cells[r][c]) and level[ny][nx] == level[r][c]
+                    same = _kind(nch) == kind and (kind != "door" or nch == cells[r][c]) and level[ny][nx] == level[r][c] and region[ny][nx] == region[r][c]
                     if same:
                         owner[ny][nx] = sid
                         stack.append((ny, nx))
     return owner, groups
 
 
-def compile_grid(grid: str, style_seed: int | None = None, player_angle: int = 0) -> str:
-    """Return the TEXTMAP text for an ASCII layout."""
+def _looks(owner: list[list[int]], groups: list, region: list[list[int]], seed: int) -> list[dict]:
+    """Floor and ceiling height, light and textures of every sector: one draw per room (its exit pad shares the heights)
+    and per corridor."""
+    rng = random.Random(f"looks-{seed}")
+
+    def draw(floors: tuple) -> dict:
+        floor = rng.choice(floors)
+        flat, wall = rng.choice(ROOM_STYLES)
+        return {"floor": floor, "ceiling": floor + rng.choice(HEAD_ROOM), "light": rng.choice(LIGHTS), "flat": flat, "top": rng.choice(CEILINGS), "wall": wall}
+
+    rooms = [draw(FLOOR_HEIGHTS) for _ in range(1 + max(map(max, region)))]
+    pad_light = rng.choice((192, 224, 255))
+    where = {sid: region[r][c] for r, row in enumerate(owner) for c, sid in enumerate(row) if sid >= 0}
+    out = []
+    for sid, (kind, _ch) in enumerate(groups):
+        look = rooms[where[sid]] if where[sid] >= 0 else draw((0,))
+        if kind == "door":
+            look = dict(look, floor=0, ceiling=0, flat="FLAT5_4", wall="DOORTRAK")
+        elif kind == "exit":
+            look = dict(look, flat="GATE3", light=pad_light)
+        out.append(look)
+    return out
+
+
+def compile_grid(grid: str, style_seed: int | None = None, player_angle: int = 0, looks: dict | None = None) -> str:
+    """Return the TEXTMAP text for an ASCII layout. looks (scattered-room levels, Level.looks) lists the rooms as
+    (row, column, height, width) and gives each room and corridor its own sector, heights, light and textures."""
     cells = _parse(grid)
     unknown = {ch for line in cells for ch in line} - KNOWN
     if unknown:
         raise ValueError(f"unknown grid characters: {sorted(unknown)}")
     rows, cols = len(cells), len(cells[0])
     level = _levels(cells) if "=" in grid else None
-    owner, groups = _sectors(cells, level)
+    region = None
+    if looks:
+        if set(grid) & set("L=TtSG"):
+            raise ValueError("looks cannot be combined with lifts, high floors, teleporters or gates")
+        region = [[-1] * cols for _ in range(rows)]
+        for k, (r0, c0, h, w) in enumerate(looks["rooms"]):
+            for r in range(r0, r0 + h):
+                region[r][c0 : c0 + w] = [k] * w
+    owner, groups = _sectors(cells, level, region)
+    look = _looks(owner, groups, region, looks["seed"]) if looks else None
     styles = list(ROOM_STYLES)
     if style_seed is not None:
         random.Random(style_seed).shuffle(styles)
@@ -185,7 +226,12 @@ def compile_grid(grid: str, style_seed: int | None = None, player_angle: int = 0
         kind, ch = group[0], group[1]
         floor, wall = styles[sid % len(styles)]
         lo = HIGH if len(group) > 2 else 0
-        if kind == "room":
+        if look:
+            v = look[sid]
+            b.sectors.append(
+                f'sector {{ texturefloor = "{v["flat"]}"; textureceiling = "{v["top"]}"; heightfloor = {v["floor"]}; heightceiling = {v["ceiling"]}; lightlevel = {v["light"]}; }}'
+            )
+        elif kind == "room":
             ceiling = HIGH + 128 if sid in tall else lo + 128
             b.sectors.append(
                 f'sector {{ texturefloor = "{floor}"; textureceiling = "CEIL1_1"; heightfloor = {lo}; heightceiling = {ceiling}; lightlevel = 192; }}'
@@ -212,6 +258,8 @@ def compile_grid(grid: str, style_seed: int | None = None, player_angle: int = 0
             )
 
     def wall_texture(sid: int) -> str:
+        if look:
+            return look[sid]["wall"]
         kind = groups[sid][0]
         if kind == "door":
             return "DOORTRAK"
@@ -282,7 +330,7 @@ def compile_grid(grid: str, style_seed: int | None = None, player_angle: int = 0
                 continue
             _, sid, nsid, _, _ = key
             kind, nkind = groups[sid][0], groups[nsid][0]
-            step = high(sid) != high(nsid) or "lift" in (kind, nkind)
+            step = bool(look) or high(sid) != high(nsid) or "lift" in (kind, nkind)
             if step and nkind not in ("door",):
                 # Floors or ceilings differ: both sides need upper and lower textures. A lift's faces
                 # lower it when USEd (from below, or from the top to ride down).
@@ -312,7 +360,7 @@ def compile_grid(grid: str, style_seed: int | None = None, player_angle: int = 0
             elif nkind == "door" and kind != "door":
                 tex, lock = DOOR_STYLE[groups[nsid][1]]
                 front = b.side(sid, top=tex)
-                back = b.side(nsid)
+                back = b.side(nsid, bottom=wall_texture(sid)) if look else b.side(nsid)  # the room may lie a step higher
                 if lock:
                     b.linedefs.append(
                         f"linedef {{ v1 = {v1}; v2 = {v2}; sidefront = {front}; sideback = {back}; twosided = true; special = 13; arg0 = 0; arg1 = 16; arg2 = 0; arg3 = {lock}; playeruse = true; monsteruse = false; repeatspecial = true; }}"
