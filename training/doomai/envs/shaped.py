@@ -216,6 +216,14 @@ class ShapedDoomEnv(DoomEnv):
         """Walking distance left to the exit by the exit hint, None without one (generated levels, or the hint switched off)."""
         return None if self._hint_phi is None else -self._hint_phi
 
+    def way_left(self) -> float | None:
+        """How much of the way out is left: exit_distance on real maps; on generated levels the grid steps through the keys, doors and
+        switches still needed, each goal counting as one longest walk. None where neither is known."""
+        if self._subgoals is None or not self._subgoals.stages:
+            return self.exit_distance()
+        end = (len(self._subgoals.stages) - 1) * self._subgoals.d_max
+        return float(end - self._potential(self.privileged_state(), self._last_obs["vitals"]))
+
     def _barriers_moved(self, st) -> int:
         """Bits of the hint's barriers whose floor or ceiling has moved at any time this game. They stay set when a lift goes
         back up, or riding it would cost the reward again and calling it over and over would pay."""

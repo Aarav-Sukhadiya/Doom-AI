@@ -56,3 +56,40 @@ def test_validation_maps_load_with_a_way_out(pack):
             moved = max(moved, float(np.hypot(a["x"] - b["x"], a["y"] - b["y"])))
         env.close()
         assert moved > 8, name
+
+
+def test_score_is_exits_then_the_way_covered_by_weight_not_by_count():
+    game = lambda tier, exit=0.0, **k: dict(tier=tier, exit=exit, **k)  # noqa: E731
+    assert evaluate.level_points(game(7, kills=100.0, sectors=300.0, keys=3.0)) == 0
+    assert evaluate.level_points(game(7, route=0.4)) == 2 and evaluate.level_points(game(7, 1.0, route=1.0)) == 10
+    everything = [game(t, 1.0) for t in range(1, 8)]
+    assert evaluate.score(everything)[0] == 10
+    # 28 community and 7 Freedoom maps are one group of weight 6 out of 19; a kind with more games weighs no more.
+    real = [game(evaluate.PACKS)] * 28 + [game(evaluate.FREEDOOM)] * 7
+    assert evaluate.score(everything * 5 + real)[0] == pytest.approx(10 * 13 / 19)
+    assert evaluate.score([*everything, *real, game(0), game(evaluate.SCATTER)])[0] == pytest.approx(10 * 13 / 19)
+
+
+def test_way_left_falls_to_nothing_on_a_generated_level(tmp_path):
+    from doomai.maps.generate import generate, solve_path
+    from doomai.maps.grid import write_grid_wad
+    from doomai.maps.ladder import clear_lines
+    from doomai.maps.walker import walk
+
+    level = next(lv for lv in (generate(3, s, combat=0.0) for s in range(20)) if lv.locks)
+    high = level.looks["heights"]
+    env = ShapedDoomEnv(str(write_grid_wad(level.grid, tmp_path / "m.wad", player_angle=level.player_angle, looks=level.looks)), "MAP01",
+                        episode_ticks=level.episode_ticks, reward={"subgoal": 0.05}, subgoal_grid=level.grid, subgoal_heights=high)
+    env.reset(seed=0)
+    first, left, step = env.way_left(), [], env.step
+
+    def watched(action):
+        out = step(action)
+        if not out[2]:
+            left.append(env.way_left())
+        return out
+
+    env.step = watched
+    assert walk(env, clear_lines(level), solve_path(clear_lines(level), high))["exit_reached"]
+    env.close()
+    assert first > 0 and min(left) >= 0 and min(left) < 0.1 * first

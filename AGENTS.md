@@ -63,7 +63,8 @@ applies). `runs/NAME/tier_weights.json` changes the tier mix while it runs (igno
 - The seven tiers changed on 2027-01-01 (`doomai.maps.ladder`: plain rooms up to levels like real maps). Validation scores, spec results and
   exit rates from before are not comparable; `generate_classic` still builds the old levels. Their floors differ in height: give
   `level.looks["heights"]` to `solve_path`, `Subgoals` and `ShapedDoomEnv`, and `looks` to `write_grid_wad`. `--mechanics-share` is gone: leave it out.
-- Validation plays 28 community maps from packs used nowhere else and 7 Freedoom maps (weight 0 in the score). Never add those packs to
+- Validation plays 28 community maps from packs used nowhere else and 7 Freedoom maps, 6/19 of the score (`evaluate.SCORE_WEIGHT`; 0 to 10 since 2027-01-01, so
+  older scores and `autoship --shipped-score` values are on another scale). Never add those packs to
   `realmaps.PACKS`. E1M5, E2M5, E3M5 and E4M5 were practice maps for runs started before 2027-01-01. Get the packs with `python -m doomai.fetch_wads`.
 
 - USE and SELECT_NEXT_WEAPON fire only on a fresh press; pressing USE on a moving door reverses it.

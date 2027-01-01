@@ -92,13 +92,13 @@ def test_auto_mix_cuts_mastered_tiers_and_brings_them_back():
 # ---- validation noise ----
 
 def test_validation_reports_its_own_noise():
-    from doomai.evaluate import score_noise
+    from doomai.evaluate import score
 
     def results(n):
         return [{"tier": 5, "exit": float(i % 2), "keys": 0, "doors_opened": 0, "sectors": 0, "kills": 0, "dead": 0.0} for i in range(n)]
 
-    assert score_noise(results(400)) == pytest.approx(1.96 * 5.0 / 20, rel=0.01)  # scores 0 or 10: sd 5
-    assert score_noise(results(100)) == pytest.approx(2 * score_noise(results(400)), rel=0.02)
+    assert score(results(400))[1] == pytest.approx(1.96 * 5.0 / 20, rel=0.01)  # scores 0 or 10: sd 5
+    assert score(results(100))[1] == pytest.approx(2 * score(results(400))[1], rel=0.02)
 
 
 def test_trainer_validates_on_forty_levels_a_tier_by_default(capsys):

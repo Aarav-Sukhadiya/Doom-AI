@@ -253,7 +253,7 @@ def test_scores_weigh_the_official_categories_on_tiers_1_2_3_and_5():
     from doomai import evaluate, spec_test
 
     assert spec_test.TIER_WEIGHT == {1: 1, 2: 2, 3: 3, 5: 4}
-    assert {t: w for t, w in evaluate.TIER_WEIGHT.items() if 1 <= t <= 7} == {1: 1.0, 2: 2.0, 3: 3.0, 4: 0.0, 5: 4.0, 6: 0.0, 7: 0.0}
+    assert [evaluate.SCORE_WEIGHT[t,] for t in range(1, 8)] == [1, 1, 1, 2, 2, 3, 3] and evaluate.SCORE_WEIGHT[evaluate.FREEDOOM, evaluate.PACKS] == 6
 
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="channels-last and fused Adam are only used on the GPU")

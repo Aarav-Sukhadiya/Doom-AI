@@ -398,7 +398,7 @@ def test_validation_and_the_spec_test_play_it_beside_the_score(monkeypatch):
     from doomai.maps.generate import EVAL_SEED_START
     from doomai.tiers import SCATTER
 
-    assert evaluate.TIER_WEIGHT[SCATTER] == 0.0 and SCATTER not in spec_test.TIER_WEIGHT
+    assert not any(SCATTER in kinds for kinds in evaluate.SCORE_WEIGHT) and SCATTER not in spec_test.TIER_WEIGHT
     caps, areas = [], []
 
     class Short(ShapedDoomEnv):

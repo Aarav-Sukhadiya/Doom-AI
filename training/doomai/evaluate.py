@@ -21,17 +21,19 @@ os.environ.setdefault("OMP_NUM_THREADS", "1")
 
 import numpy as np
 
-from doomai.tiers import FREEDOOM  # noqa: E402  (Freedoom 2 maps: reported separately, weight 0 in the score)
+from doomai.tiers import FREEDOOM  # noqa: E402  (Freedoom maps)
 from doomai.tiers import POOL_BASE as POOL_TIER_BASE  # noqa: E402  (pool maps, tiers 11-14: reported, weight 0)
-from doomai.tiers import PACKS  # noqa: E402  (community maps never practised on: reported, weight 0)
+from doomai.tiers import PACKS  # noqa: E402  (community maps never practised on)
 from doomai.tiers import SCATTER  # noqa: E402  (scattered-rooms levels: reported, weight 0)
 
 REPO = Path(__file__).resolve().parents[2]
 TIERS = (1, 2, 3, 4, 5, 6, 7)
 
-# The score weighs the official categories 1:2:3:4 (tiers 1, 2, 3 and 5 stand in for them, see
-# doomai.tiers.OFFICIAL_TIERS) plus two_rooms (0); the in-between tiers 4 and 6 and tier 7 are reported, weight 0.
-TIER_WEIGHT = {0: 1.0, 1: 1.0, 2: 2.0, 3: 3.0, 4: 0.0, 5: 4.0, 6: 0.0, 7: 0.0, FREEDOOM: 0.0, 11: 0.0, 12: 0.0, 13: 0.0, 14: 0.0, PACKS: 0.0, SCATTER: 0.0}
+# What the score is made of: kinds of level and the weight of their mean, however many games each has. The two kinds of real map are one
+# group. Everything else (two_rooms, pool maps, scattered rooms) is only reported. Changed 2027-01-01; before, the weights were the
+# official categories' (1, 2, 3, 4 on tiers 1, 2, 3, 5) and the points those of episode_score.
+SCORE_WEIGHT = {(1,): 1.0, (2,): 1.0, (3,): 1.0, (4,): 2.0, (5,): 2.0, (6,): 3.0, (7,): 3.0, (FREEDOOM, PACKS): 6.0}
+NO_EXIT = 5.0  # most points for a game without an exit, for covering the whole way
 
 
 def row_name(t: int) -> str:
@@ -41,7 +43,7 @@ def row_name(t: int) -> str:
 
 
 def episode_score(r: dict) -> float:
-    """Proxy for the official categories: exit largest, then progression, exploration, combat."""
+    """Proxy for the official categories: exit largest, then progression, exploration, combat. Used by doomai.best_attempts only."""
     return (
         10.0 * r["exit"]
         + 2.0 * r["keys"]
@@ -52,16 +54,24 @@ def episode_score(r: dict) -> float:
     )
 
 
-def score_noise(results: list[dict]) -> float:
-    """95% margin of the score from the luck of the levels drawn: two scores closer than about 1.4 times this
-    are not told apart by them (less when both played the same levels)."""
-    total = sum(TIER_WEIGHT[r["tier"]] for r in results)
-    var = 0.0
-    for t in {r["tier"] for r in results}:
-        scores = [episode_score(r) for r in results if r["tier"] == t]
-        if len(scores) > 1:
-            var += len(scores) * TIER_WEIGHT[t] ** 2 * float(np.var(scores, ddof=1))
-    return 1.96 * var ** 0.5 / max(1e-9, total)
+def level_points(r: dict) -> float:
+    """0 to 10 points for one validation game: 10 for the exit, else up to NO_EXIT for the share of the way to it that was covered.
+    Kills, keys and areas earn nothing: on large levels they used to outweigh the exit."""
+    return 10.0 if r["exit"] else NO_EXIT * r.get("route", 0.0)
+
+
+def score(results: list[dict]) -> tuple[float, float]:
+    """The validation score, 0 to 10, and its 95% margin from the luck of the levels drawn: two scores closer than about 1.4 times
+    the margin are not told apart by them (less when both played the same levels). Kinds that were not played are left out, so only
+    compare scores of the same kinds."""
+    total = mean = var = 0.0
+    for kinds, weight in SCORE_WEIGHT.items():
+        points = [level_points(r) for r in results if r["tier"] in kinds]
+        if points:
+            total += weight
+            mean += weight * float(np.mean(points))
+            var += weight**2 * float(np.var(points, ddof=1)) / len(points) if len(points) > 1 else 0.0
+    return mean / max(1e-9, total), 1.96 * var**0.5 / max(1e-9, total)
 
 
 def _load_agent(weights: str, greedy: bool, temperature: float | None = None):
@@ -113,14 +123,16 @@ def _run(job, temperature: float | None = None):
             level = generate_scatter(TEST_TIER, seed) if tier == SCATTER else generate(tier, seed, difficulty=1.0)
             path = str(write_grid_wad(level.grid, Path(tmp) / "m.wad", player_angle=level.player_angle, looks=level.looks))
             ticks = level.episode_ticks
-        real = tier in (FREEDOOM, PACKS)  # cap sized to the map; the exit hint only measures how much of the way was covered
-        env = ShapedDoomEnv(path, map_name, episode_ticks=ticks, auto_ticks=real, reward={"exit_hint": 0.25} if real else None)
+        # Real maps: cap sized to the map. The exit hint and the subgoals only measure how much of the way was covered.
+        real = tier in (FREEDOOM, PACKS)
+        guide = {} if wad else {"subgoal_grid": level.grid, "subgoal_heights": (level.looks or {}).get("heights")}
+        env = ShapedDoomEnv(path, map_name, episode_ticks=ticks, auto_ticks=real, reward={"exit_hint": 0.25} if real else {} if wad else {"subgoal": 0.05}, **guide)
         obs, _ = env.reset(seed=seed)
         agent.reset()
-        first = closest = env.exit_distance()
+        first = closest = env.way_left()
         while True:
             obs, _, term, trunc, info = env.step(agent.act(obs))
-            left = None if term or trunc else env.exit_distance()
+            left = None if term or trunc else env.way_left()
             closest = closest if left is None else left if closest is None else min(closest, left)
             if term or trunc:
                 break
@@ -175,16 +187,14 @@ def evaluate(weights: str, split: str = "val", per_tier: int = 20, tiers=TIERS, 
     with mp.get_context("forkserver").Pool(procs) as workers:
         results = workers.map(functools.partial(_run, temperature=temperature), jobs, chunksize=1)
     summary = {}
-    weighted = sum(TIER_WEIGHT[r["tier"]] * episode_score(r) for r in results)
-    summary["score"] = round(weighted / max(1e-9, sum(TIER_WEIGHT[r["tier"]] for r in results)), 3)
-    summary["score_noise"] = round(score_noise(results), 3)
+    summary["score"], summary["score_noise"] = (round(v, 3) for v in score(results))
     for t in sorted({r["tier"] for r in results}):
         rs = [r for r in results if r["tier"] == t]
         summary[row_name(t)] = {
             k: round(float(np.mean([r[k] for r in rs])), 3) for k in ("exit", "dead", "kills", "sectors", "keys", "doors_opened", "steps")
         } | {"n": len(rs)}
         covered = [r["route"] for r in rs if "route" in r]
-        if covered:  # real maps: the share of the way to the exit it got at most
+        if covered:  # the share of the way to the exit it got at most
             summary[row_name(t)]["route"] = round(float(np.mean(covered)), 3)
     return summary, results
 
@@ -204,8 +214,8 @@ def main() -> None:
     p.add_argument("--pool", type=int, default=0, help="also play this many curated pool maps (val split; heldout with --split test), reported per pool tier, weight 0 in the score")
     p.add_argument("--pool-manifest", default=None)
     p.add_argument("--scatter", type=int, default=0, help="also play this many gauntlets in the scattered-rooms style (doomai.maps.scatter), reported separately, weight 0 in the score")
-    p.add_argument("--freedoom-held-out", action="store_true", help="also play the Freedoom maps kept out of practice (realmaps.FREEDOOM_HELD_OUT), weight 0 in the score")
-    p.add_argument("--packs", type=int, default=0, help="also play the first this many of the community validation maps (realmaps.VALIDATION_MAPS), weight 0 in the score")
+    p.add_argument("--freedoom-held-out", action="store_true", help="also play the Freedoom maps kept out of practice (realmaps.FREEDOOM_HELD_OUT); they count in the score")
+    p.add_argument("--packs", type=int, default=0, help="also play the first this many of the community validation maps (realmaps.VALIDATION_MAPS); they count in the score")
     args = p.parse_args()
     if args.temperature is not None and args.temperature <= 0:
         p.error("--temperature must be above 0 (use --greedy for no randomness)")

@@ -110,8 +110,8 @@ branch (`submission/weights/config.json`). Inference takes about 2 ms per decisi
   sometimes at easier skill); Freedoom 2 MAP29, MAP30 and MAP32 are only used for testing (MAP21-28 joined
   practice in main21; MAP31 starts the player in a cage).
 - **Real maps in validation**: background validation plays 28 maps of seven community packs that are used nowhere else
-  (`--eval-packs`, `realmaps.VALIDATION_MAPS`) and the seven held-out Freedoom maps (`--eval-freedoom`). They weigh 0 in the score;
-  their rows give exits and `route`, the share of the way to the exit the agent covered at most.
+  (`--eval-packs`, `realmaps.VALIDATION_MAPS`) and the seven held-out Freedoom maps (`--eval-freedoom`). Every row gives exits and
+  `route`, the share of the way to the exit the agent covered at most.
 - **Curriculum** (`--ramp`): each tier has one level from 0 to 1 that sets both its layout size and its enemies. It starts at 0
   (small, no enemies), rises by `--combat-step` (0.1) past `--combat-raise-at` exits (75%) over `--combat-games` games, and falls
   by 0.05 below 15% (`ppo.sync_step`). The rule judges only games that started after the tier's last change and at least that
@@ -164,7 +164,8 @@ by the critic.
 ## 6. Testing and shipping
 
 - **Validation** (`evaluate.py`): every 200 updates a snapshot plays 40 validation levels per tier (`--eval-per-tier`) plus
-  `two_rooms.wad` through the real `DoomAgent`, scored with a simple proxy; `score_noise` is its 95% margin.
+  `two_rooms.wad` through the real `DoomAgent`, scored 0 to 10 per game: 10 for the exit, else up to 5 for the share of the way covered. Weights
+  (`evaluate.SCORE_WEIGHT`): 1 on tiers 1 to 3, 2 on 4 and 5, 3 on 6 and 7, 6 on all real maps together; `score_noise` is its 95% margin.
 - **Spec test** (`spec_test.py`): our copy of the official evaluation. 25 locked test levels per tier (100 for
   the final pick), the official tick caps on generated levels, caps sized to each real map (`ExitHint.ticks`) and compute limits, points in the four official categories with tier
   weights 1 to 4 (point values are our estimate). Held-out Freedoom 2 maps and 25 scattered-rooms gauntlets are reported beside it.
