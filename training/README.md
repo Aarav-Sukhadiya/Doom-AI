@@ -77,6 +77,9 @@ give `--start-combat` the run's enemy levels then, since `--init` keeps only the
 `--timeout-penalty 6` makes running out of time a real end of the game that costs 6 points. Without it a time-out costs nothing: the learner adds the
 value it expected from the last observation on. Keep it below the 12 points of dying.
 
+`--map-reward 0.02` pays for each 64-unit square of floor the first time it is seen, in place of the reward for each square stepped on: a new room
+pays by its size and a known one nothing. Mapping a whole level of any size pays less than 20 points at 0.02; the exit pays 25 or more.
+
 `--auto-mix` moves practice off tiers already won over 90% of the time, and `--enemy-kind` adds the exact kind of each
 visible enemy as an input (`--init` accepts it on an older run). Background validation plays
 `--eval-per-tier 40` levels per tier and prints its margin of error.

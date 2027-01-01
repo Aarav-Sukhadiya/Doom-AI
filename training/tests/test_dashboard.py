@@ -87,7 +87,7 @@ def test_reward_rules_follow_the_runs_flags(runs):
     assert rules["exit"] == dd.REWARD["exit"] and dd.reward_rules({})["pool_exit_hint"] is None
     page = dd.PAGE.read_text()
     extras = {"exit_health_bonus", "exit_time_bonus", "subgoal_exit_boost", "new_cell_exit_boost", "need_boost"}
-    hidden = {"new_cell_decay", "death_early", "hint_switches"}  # described in words, always 0, and not a payment
+    hidden = {"new_cell_decay", "new_seen_decay", "death_early", "hint_switches"}  # described in words, always 0, and not a payment
     for term in set(dd.REWARD) - hidden:  # a new reward term must be explained on the page
         assert (f"r.{term}" if term in extras else f'["{term}", ') in page, term
 

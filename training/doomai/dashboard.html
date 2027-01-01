@@ -202,7 +202,7 @@ const RULES = [
     ["exit_hint", "Towards the exit", "Each 64 units closer to the exit, on real maps. Moving away costs the same", r => ok(r.pool_exit_hint) ? `${signed(r.pool_exit_hint)} on pool maps` : ""],
     ["key", "Keys", "Each new keycard"], ["locked_door", "Locked doors", "Each locked door opened"], ["door", "Doors", "Each ordinary door opened"],
     ["switch_face", "Facing the exit switch", "Walking up to the exit switch and turning to it; taken back on turning away"], ["switch_press", "Pressing the exit switch", "Leaving the level by its switch"]]],
-  ["Exploring", [["new_sector", "New areas", "Each area entered for the first time"], ["new_cell", "New ground", "Each new 64-unit square; pays a little less every time", r => `×${r.new_cell_exit_boost} once only the exit is left`]]],
+  ["Exploring", [["new_sector", "New areas", "Each area entered for the first time"], ["new_seen", "Mapping new rooms", "Each 64-unit square of floor seen for the first time, so bigger rooms pay more; a little less every time"], ["new_cell", "New ground", "Each new 64-unit square; pays a little less every time", r => `×${r.new_cell_exit_boost} once only the exit is left`]]],
   ["Fighting", [["kill", "Kills", "Each enemy killed"], ["damage_dealt", "Damage dealt", "Each health point taken off an enemy"], ["dodge", "Dodging", "Each decision spent sidestepping an incoming shot"],
     ["shot_hit", "Shots that hit", "Each decision whose shots hurt something"]]],
   ["Supplies", [["pickup_weapon", "Weapons", "Each new gun"], ["pickup_ammo", "Ammo", "Each round picked up", r => `up to ×${1 + r.need_boost} when running low`],

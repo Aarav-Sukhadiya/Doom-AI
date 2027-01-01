@@ -139,8 +139,9 @@ def reward_rules(args: dict) -> dict:
              "shot_miss": -(args.get("shot_miss") or 0.0), "turn_flip": -(args.get("turn_flip") or 0.0),
              "switch_face": args.get("switch_reward") or 0.0, "switch_press": args.get("switch_reward") or 0.0,
              "timeout": -(args.get("timeout_penalty") or 0.0)}
+    mapping = {"new_seen": args["map_reward"], "new_cell": 0.0} if args.get("map_reward") else {}
     pool = args.get("pool_exit_hint") if args.get("pool_share") else None
-    return {**REWARD, **{k: v for k, v in flags.items() if v}, "pool_exit_hint": pool}
+    return {**REWARD, **{k: v for k, v in flags.items() if v}, **mapping, "pool_exit_hint": pool}
 
 
 def run_data(run: str) -> dict:

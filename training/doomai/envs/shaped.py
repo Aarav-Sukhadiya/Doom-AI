@@ -30,6 +30,8 @@ REWARD = {
     "new_sector": 0.2,
     "new_cell": 0.02,
     "new_cell_decay": 0.998,
+    "new_seen": 0.0,  # --map-reward: each 64-unit square of floor seen for the first time, so a big room pays more than a small one
+    "new_seen_decay": 0.999,  # bounds it: mapping a level of any size pays less than new_seen / (1 - this), 20 at 0.02, under the exit's 25
     "kill": 1.0,
     "damage_dealt": 0.005,
     "damage_taken": -0.03,  # was -0.01: losing all 100 health cost less than one kill paid
@@ -101,6 +103,21 @@ KEY_COLOUR = ("blue", "yellow", "red", "blue", "yellow", "red")  # vitals key_* 
 LOCK_COLOUR = {1: "red", 2: "blue", 3: "yellow", 4: "red", 5: "blue", 6: "yellow", 129: "red", 130: "blue", 131: "yellow"}
 ARMOR = S.VITALS_INDEX["armor"]
 KEY_SLICE = slice(S.VITALS_INDEX["key_blue_card"], S.VITALS_INDEX["key_red_skull"] + 1)
+
+
+RAY_STEPS = np.arange(16.0, S.RAY_RANGE, 32.0)
+RAY_CLEAR = 24.0  # floor counts as seen up to this far before what a ray hits
+
+
+def floor_seen(pose, distance) -> set[tuple[int, int]]:
+    """The 64-unit squares the rays cross from this true (x, y, angle): the floor the agent's own map marks as seen (landmarks.LevelMap)."""
+    x, y, angle = (float(v) for v in pose)
+    dist = np.nan_to_num(np.asarray(distance, np.float64), nan=0.0, posinf=1.0, neginf=0.0).clip(0.0, 1.0) * S.RAY_RANGE
+    turn = np.radians(angle) + np.arange(len(dist)) * 2.0 * np.pi / len(dist)
+    ray, step = np.nonzero(RAY_STEPS[None, :] < dist[:, None] - RAY_CLEAR)
+    i = np.floor((x + np.cos(turn[ray]) * RAY_STEPS[step]) / CELL).astype(np.int64)
+    j = np.floor((y + np.sin(turn[ray]) * RAY_STEPS[step]) / CELL).astype(np.int64)
+    return set(zip(i.tolist(), j.tolist())) | {(int(x // CELL), int(y // CELL))}
 
 
 def _is_enemy(etype: np.ndarray) -> np.ndarray:
@@ -374,6 +391,8 @@ class ShapedDoomEnv(DoomEnv):
             self._gate_sectors = [s for s in (self._locator.locate((c + 0.5) * CELL, (rows - 1 - r + 0.5) * CELL) for r, c in self._subgoals.gates) if s >= 0]
         self._sectors_seen: set[int] = set()
         self._cells_seen: set[tuple[int, int]] = set()
+        # Floor seen so far, for new_seen; what the start shows is not paid for.
+        self._floor_seen = floor_seen(obs["pose"], obs["rays"]["distance"]) if self.reward_cfg["new_seen"] else set()
         self._prev = {
             "kills": st["kills"],
             "damage_taken": st["damage_taken"],
@@ -454,6 +473,13 @@ class ShapedDoomEnv(DoomEnv):
         mask = np.asarray(ents["mask"]) > 0
         return bool(_is_enemy(np.asarray(ents["entity_type"])[mask]).any())
 
+    def _map(self, obs) -> float:
+        """Reward for the floor squares seen for the first time, each worth a little less than the one before."""
+        before = len(self._floor_seen)
+        self._floor_seen |= floor_seen(obs["pose"], obs["rays"]["distance"])
+        decay = self.reward_cfg["new_seen_decay"]
+        return self.reward_cfg["new_seen"] * (decay**before - decay ** len(self._floor_seen)) / (1.0 - decay)
+
     def _visit(self, st) -> tuple[int, float]:
         sector = self._locator.locate(st["x"], st["y"])
         new_sector = int(sector >= 0 and sector not in self._sectors_seen)
@@ -527,6 +553,7 @@ class ShapedDoomEnv(DoomEnv):
         terms["locked_door"] = cfg["locked_door"] * float(np.sum(newly_open & (self._door > 0)))
 
         if not st["finished"]:
+            walked = len(self._cells_seen)
             new_sector, cell_reward = self._visit(st)
             terms["new_sector"] = cfg["new_sector"] * new_sector
             if self._subgoals is not None and self._subgoals.stages and self._stage == len(self._subgoals.stages) - 1:
@@ -534,7 +561,9 @@ class ShapedDoomEnv(DoomEnv):
                 # more than walking rooms it has already seen.
                 cell_reward *= cfg["new_cell_exit_boost"]
             terms["new_cell"] = cell_reward
-            self._stall = 0 if cell_reward > 0 else self._stall + 1
+            if cfg["new_seen"]:
+                terms["new_seen"] = self._map(obs)
+            self._stall = 0 if len(self._cells_seen) > walked else self._stall + 1
             self._diag["max_stall"] = max(self._diag["max_stall"], self._stall)
             if self._subgoals is not None:
                 phi = self._potential(st, obs["vitals"])

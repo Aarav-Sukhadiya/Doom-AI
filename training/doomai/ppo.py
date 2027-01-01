@@ -89,6 +89,8 @@ def reward_options(args) -> dict:
     extra = {"shot_hit": args.shot_hit, "shot_miss": -args.shot_miss, "turn_flip": -args.turn_flip, "switch_face": args.switch_reward, "switch_press": args.switch_reward, "timeout": -args.timeout_penalty}
     if args.hint_switches:
         out["hint_switches"] = 1.0
+    if args.map_reward:
+        out.update(new_seen=args.map_reward, new_cell=0.0)
     return {**out, **{k: v for k, v in extra.items() if v}}
 
 
@@ -585,6 +587,7 @@ def main(argv=None) -> None:
     p.add_argument("--shot-miss", type=float, default=0.0, help="penalty for a decision whose shots hurt nothing, as a positive number (try 0.02)")
     p.add_argument("--turn-flip", type=float, default=0.0, help="penalty for turning straight back the other way, as a positive number (try 0.02)")
     p.add_argument("--switch-reward", type=float, default=0.0, help="reward for walking up to the exit switch and facing it, taken back on turning away, and the same again for pressing it (try 1.0)")
+    p.add_argument("--map-reward", type=float, default=0.0, help="reward for each 64-unit square of floor seen for the first time, in place of the one for each square stepped on (try 0.02): new rooms pay by their size, known ones nothing")
     p.add_argument("--timeout-penalty", type=float, default=0.0, help="cost of running out of time, which then counts as a real end of the game (try 6; dying costs 12). 0 = free: the learner adds the value it expected from there on")
     p.add_argument("--priv-critic", action="store_true", help="the value estimate also sees the true state (way to the next goal, enemies left, time used); training only, the policy never sees it and it is not saved with the playing weights (needs --subgoal)")
     p.add_argument("--near-exit", type=float, default=0.0, help="share of real-map practice games started near the exit (needs --exit-hint; logged as tier 10)")
@@ -607,8 +610,8 @@ def main(argv=None) -> None:
     args = p.parse_args(argv)
     if args.rollout % args.chunk:
         p.error(f"--rollout ({args.rollout}) must be a multiple of --chunk ({args.chunk})")
-    if min(args.shot_hit, args.shot_miss, args.turn_flip, args.switch_reward, args.timeout_penalty) < 0:
-        p.error("--shot-hit, --shot-miss, --turn-flip, --switch-reward and --timeout-penalty take positive numbers")
+    if min(args.shot_hit, args.shot_miss, args.turn_flip, args.switch_reward, args.timeout_penalty, args.map_reward) < 0:
+        p.error("--shot-hit, --shot-miss, --turn-flip, --switch-reward, --timeout-penalty and --map-reward take positive numbers")
     if not 0 <= args.scatter_share < 1:
         p.error("--scatter-share must be at least 0 and below 1: the other games are what raises each tier's difficulty")
     if not 0 <= args.terrain_share < 1:
