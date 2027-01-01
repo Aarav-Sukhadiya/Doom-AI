@@ -1,4 +1,9 @@
-"""Procedural training levels for the four evaluation tiers, built on the grid compiler.
+"""Procedural training levels in seven tiers.
+
+generate() builds today's tiers, which climb from plain rooms to levels like real maps (doomai.maps.ladder). The rest of this
+file is the tiers used until 2027-01-01, kept as generate_classic() to repeat older results, and helpers the other styles share.
+
+The classic tiers, built on the grid compiler:
 
 Rooms are rectangles attached to each other as a tree through 1-cell-wide corridors, so every map has
 branches and dead ends. Seven tiers, each a step up from the one before:
@@ -526,9 +531,9 @@ def _build(tier: int, rng: random.Random, difficulty: float, mechanics: bool = F
 
 EXPECTED_LOCKS = {1: (0,), 2: (0,), 3: (1,), 4: (2,), 5: (2,), 6: (2, 3), 7: (2, 3)}
 MAX_EPISODE_TICKS = 10500  # no generated level's tick cap is longer
-# Longest tick cap measured per tier: 3150 seeds x layout 0 / 0.5 / 1 x mechanics off / on (tiers 2-6). Sampled, not a
+# Longest tick cap measured per tier, of today's tiers (300 seeds, 110 for 6 and 7, x difficulty 0 / 0.5 / 1) and the classic ones. Sampled, not a
 # bound: the trainer adds headroom and raises its own figure if a longer game turns up.
-TIER_MAX_TICKS = {1: 2200, 2: 4320, 3: 5040, 4: 5480, 5: 6320, 6: 6880, 7: 8480}
+TIER_MAX_TICKS = {1: 2200, 2: 4320, 3: 5040, 4: 5850, 5: 6800, 6: 7750, 7: 8480}
 TICK_FLOOR = {1: 2100, 2: 3150, 3: 4200, 4: 4200, 5: 4200, 6: 5250, 7: 6300}
 
 
@@ -582,8 +587,20 @@ def _all_reachable(lines: list[str]) -> bool:
     return len(seen) == open_cells
 
 
-def generate(tier: int, seed: int, difficulty: float = 1.0, mechanics: bool = False, extra_ammo: int = 0, combat: float | None = None) -> Level:
-    """A solvable level for `tier` (1-7, see the module docstring). `difficulty` in [0, 1] scales size and enemy count.
+def generate(tier: int, seed: int, difficulty: float = 1.0, extra_ammo: int = 0, combat: float | None = None) -> Level:
+    """A solvable level of `tier` (1-7, see doomai.maps.ladder). `difficulty` in [0, 1] scales size, monsters and features.
+    `extra_ammo` (practice only) adds that many ammo pickups. `combat` (practice only) in [0, 1] sets the enemies apart from the
+    layout: 0 = no enemies and no weapon pickups, 1 or None = the tier's normal enemies. Its floors differ in height:
+    pass level.looks["heights"] to solve_path, Subgoals and ShapedDoomEnv (subgoal_heights)."""
+    from doomai.maps.ladder import generate_ladder
+
+    if tier not in TIERS:
+        raise ValueError(f"tier must be one of {TIERS}")
+    return generate_ladder(tier, seed, difficulty, combat, extra_ammo)
+
+
+def generate_classic(tier: int, seed: int, difficulty: float = 1.0, mechanics: bool = False, extra_ammo: int = 0, combat: float | None = None) -> Level:
+    """A solvable level of the classic `tier` (1-7, see the module docstring). `difficulty` in [0, 1] scales size and enemy count.
     `mechanics` (tiers 2-7, practice only) adds lifts, remote switches with gates and teleporters.
     `extra_ammo` (practice only) adds that many ammo pickups from a separate random stream, so the
     level is otherwise the same as without it.

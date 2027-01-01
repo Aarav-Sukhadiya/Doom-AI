@@ -100,7 +100,7 @@ def test_worker_plays_real_maps_only_as_far_as_the_ramp_is(tmp_path, monkeypatch
 def test_the_trainer_runs_with_every_kind_of_practice_and_keeps_its_place_on_resume(tmp_path, capsys):
     run = tmp_path / "run"
     flags = ["--run", str(run), "--device", "cpu", "--workers", "1", "--envs-per-worker", "2", "--rollout", "32", "--tiers", *map(str, ALL),
-             "--subgoal", "0.05", "--ramp", "--auto-mix", "--scatter-share", "0.4", "--mechanics-share", "0.25",
+             "--subgoal", "0.05", "--ramp", "--auto-mix", "--scatter-share", "0.4", 
              "--freedoom-share", "0.5", "--packs", "--pool-share", "0.3", "--exit-hint", "0.25", "--near-exit", "0.4", "--true-pose", "--enemy-kind",
              "--eval-every", "0", "--save-every", "1", "--epochs", "1"]
     main([*flags, "--max-updates", "1"])

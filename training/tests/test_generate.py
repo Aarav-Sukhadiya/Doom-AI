@@ -6,7 +6,8 @@ import pytest
 
 from doom_env import make_env
 from doom_env.mapinfo import load_mapinfo
-from doomai.maps.generate import TIERS, generate, seeds_for, solve, solve_path, split_of
+from doomai.maps.generate import TIERS, seeds_for, solve, solve_path, split_of
+from doomai.maps.generate import generate_classic as generate  # the tiers used until 2027-01-01; today's are in test_ladder.py
 from doomai.maps.grid import write_grid_wad
 from doomai.maps.walker import walk
 

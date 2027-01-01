@@ -1,10 +1,11 @@
 """Tier numbers shared by training, validation, the spec test and the dashboard.
 
-Generated levels come in seven tiers (doomai.maps.generate): 1 combat, 2 rooms, 3 one keycard, 4 two keycards in
-either order, 5 the gauntlet, 6 a bigger gauntlet, 7 the complex gauntlet. Tiers 1, 2, 3 and 5 stand in for the
-official scorer's four categories (docs/EVALUATION.md). Other numbers tag where a game came from:
+Generated levels come in seven tiers that climb from plain rooms (1) to levels like real maps (7), see doomai.maps.ladder.
+Until 2027-01-01 they were 1 combat, 2 rooms, 3 one keycard, 4 two keycards in either order, 5 the gauntlet, 6 a bigger
+gauntlet, 7 the complex gauntlet (generate_classic): results from before then are not comparable. Tiers 1, 2, 3 and 5 stood in
+for the official scorer's four categories (docs/EVALUATION.md) and keep their weights in the score. Other numbers tag where a game came from:
 8 Freedoom, 9 community packs, 10 real maps started near the exit (practice), 11-14 the curated pool
-(10 + the official category each pool map was labelled with), 15 the spec test's tier 3 row with mechanics,
+(10 + the official category each pool map was labelled with), 15 the spec test's classic tier 3 row with mechanics,
 16 and 17 are unused: 2026-12-22-gru-arenas and 2027-01-01-gru-arenas-kill-to-exit logged kill-to-win practice there, removed since;
 18 levels in the second style, scattered
 rooms (doomai.maps.scatter): practice levels of any tier 2-7, and a test row with tier 5's contents;

@@ -203,7 +203,7 @@ def test_tier_wait_is_short_for_small_tiers_and_covers_sampled_levels():
     assert all(tier_wait(t, 128) <= tier_wait(t + 1, 128) for t in range(1, 7))
     for tier in range(1, 8):  # seeds outside the sample the table was measured on
         for seed in range(90000, 90020):
-            ticks = generate(tier, seed, difficulty=1.0, mechanics=2 <= tier <= 6, combat=0.0).episode_ticks
+            ticks = generate(tier, seed, difficulty=1.0, combat=0.0).episode_ticks
             assert ticks / 4 / 128 <= tier_wait(tier, 128), (tier, seed, ticks)
 
 

@@ -36,6 +36,14 @@ PACKS = {
     "requiem": ("levels/doom2/megawads/requiem.zip", 3987788, "36c5e5a6f49203259479c943abc5c9f3369602e101ee9e36d49db59494b36c17"),
     "scythe": ("levels/doom2/megawads/scythe.zip", 2086863, "a38246e005b4675d1f91474cd8dd93f4da016c4a22b1169dcede2608d72f6e99"),
     "scythe2": ("levels/doom2/Ports/megawads/scythe2.zip", 10584383, "0d5c1ab9d0152f5f1cf7a0d4ca2f41f5a6ac2986fa6ee850504d1d49e020cd8d"),
+    # Validation only (doomai.realmaps.VALIDATION_PACKS):
+    "1klinecp": ("levels/doom2/megawads/1klinecp.zip", 2216109, "775e2f52dc6638b575c4cc4192a3c5f3898e7841be77e003b7dbe4d3872540d8"),
+    "d2ino": ("levels/doom2/megawads/d2ino.zip", 6666460, "cf584f4617395fc649fd3dd7c8c7d32a3c0246883aef06d1cc63c57b6ba84d64"),
+    "intercep": ("levels/doom2/megawads/intercep.zip", 3900355, "07b6a762bec739378fb56b12283e5e3f00d1e14d9aa4d6da1beddc603cb8a35d"),
+    "ksutra": ("levels/doom2/megawads/ksutra.zip", 5033142, "d4dd21e41633f497bdb1cf4ec6ed8c96d1065ce30430b96a57f7914f1506ee65"),
+    "rebirth": ("levels/doom2/megawads/rebirth.zip", 2830239, "df36dd59750ebbc6a04b50907d97bc4bd48e104ff3f76da9bed0ea1f6fe846cd"),
+    "reverie": ("levels/doom2/megawads/reverie.zip", 4249440, "0e81809597c9119121ecb67fffb3eff8acd8fdae327ae3867e4d2df6de5eb009"),
+    "vigor": ("levels/doom2/megawads/vigor.zip", 2034750, "7efb59dea91ba00e5d4d0784e13e0768dd0ad935d40ae115159488a59412dd97"),
 }
 
 

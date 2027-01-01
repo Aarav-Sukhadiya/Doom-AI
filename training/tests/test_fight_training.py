@@ -9,7 +9,8 @@ import pytest
 import torch
 
 from doomai.envs.shaped import REWARD, ShapedDoomEnv
-from doomai.maps.generate import EVAL_SEED_START, HARD, generate
+from doomai.maps.generate import EVAL_SEED_START, HARD
+from doomai.maps.generate import generate_classic as generate
 from doomai.maps.grid import write_grid_wad
 
 NOOP = np.zeros(9, np.int8)

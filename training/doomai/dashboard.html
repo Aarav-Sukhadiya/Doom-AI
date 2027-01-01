@@ -168,13 +168,13 @@ svg text { fill: var(--ink-2); font-size: 12px; }
 "use strict";
 // Kinds of level by tier number (doomai/tiers.py). Real maps and generated levels share one table.
 const KINDS = {
-  1: ["Tier 1", "combat", "One fight, then the exit."],
-  2: ["Tier 2", "rooms", "Rooms joined by doors: find the way through."],
-  3: ["Tier 3", "one key", "A keycard has to be found before the exit opens."],
-  4: ["Tier 4", "two keys", "Two keycards, in either order."],
-  5: ["Tier 5", "gauntlet", "Keys, doors and fights together."],
-  6: ["Tier 6", "bigger gauntlet", "Tier 5 with more rooms."],
-  7: ["Tier 7", "complex gauntlet", "The largest and most tangled generated levels."],
+  1: ["Tier 1", "plain rooms", "One to three flat rooms, a few weak enemies, then the exit."],
+  2: ["Tier 2", "rooms and doors", "More rooms, joined by doors: find the way through."],
+  3: ["Tier 3", "stairs, one key", "Stairs, loops and decorations, often a keycard. Runs before 2027-01-01: always one key, flat."],
+  4: ["Tier 4", "lifts, switches", "Lifts, drops, gates with a switch elsewhere, damage floors. Older runs: two keycards, flat."],
+  5: ["Tier 5", "everything, smaller", "All of a real map's features at under half its size. Older runs: the gauntlet."],
+  6: ["Tier 6", "two thirds of a real map", "About sixty monsters, hell knights and revenants among them. Older runs: a bigger gauntlet."],
+  7: ["Tier 7", "like a real map", "The size, monsters and features of a typical Freedoom or community map. Older runs: the complex gauntlet."],
   15: ["Tier 3 extra", "mechanics", "Tier 3 with switches and lifts."],
   16: ["Arenas", "since removed", "Kill-to-win practice, removed from training."],
   17: ["Fight to exit", "since removed", "Kill-to-win practice, removed from training."],

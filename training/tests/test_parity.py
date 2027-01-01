@@ -75,7 +75,7 @@ def test_trainer_and_submitted_agent_choose_identical_actions(tier, slots, crumb
     agent = module.DoomAgent(S.observation_space(), S.action_space(), "cpu")
 
     level = generate(tier, 123)
-    path = str(write_grid_wad(level.grid, tmp_path / "m.wad", player_angle=level.player_angle))
+    path = str(write_grid_wad(level.grid, tmp_path / "m.wad", player_angle=level.player_angle, looks=level.looks))
     env = make_env(path, "MAP01", episode_ticks=level.episode_ticks)
     # Both sides see the same game step by step. Their outputs must agree to float rounding, and
     # their actions must agree wherever the choice is not a near-tie (two options within 1e-4,

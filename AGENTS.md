@@ -48,7 +48,9 @@ applies). `runs/NAME/tier_weights.json` changes the tier mix while it runs (igno
 | --- | --- |
 | Rewards | `training/doomai/envs/shaped.py`, `REWARD` |
 | PPO and curriculum settings | `training/doomai/ppo.py` arguments |
-| Level tiers, seeds, tick caps | `training/doomai/maps/generate.py`; scattered rooms: `training/doomai/maps/scatter.py`; stairs, ledges, lifts and gates: `training/doomai/maps/terrain.py`; real maps: `training/doomai/envs/exithint.py`, `ExitHint.ticks` |
+| Level tiers (sizes, monsters, features) | `training/doomai/maps/ladder.py`, `TIERS` |
+| Validation's real maps | `training/doomai/realmaps.py`, `VALIDATION_MAPS`, `FREEDOOM_HELD_OUT` |
+| Classic tiers, seeds, tick caps | `training/doomai/maps/generate.py`; scattered rooms: `training/doomai/maps/scatter.py`; stairs, ledges, lifts and gates: `training/doomai/maps/terrain.py`; real maps: `training/doomai/envs/exithint.py`, `ExitHint.ticks` |
 | Observation encoding, action heads, USE cooldown | `submission/doomobs.py` |
 | Network | `submission/doomnet.py` |
 | Odometry, landmarks, breadcrumbs, level map | `submission/landmarks.py` |
@@ -57,6 +59,12 @@ applies). `runs/NAME/tier_weights.json` changes the tier mix while it runs (igno
 | Curated practice pool: selection rules, tiers, tick caps | `training/doomai/pool/select.py`, `training/doomai/pool/manifest.py` |
 
 ## Known traps
+
+- The seven tiers changed on 2027-01-01 (`doomai.maps.ladder`: plain rooms up to levels like real maps). Validation scores, spec results and
+  exit rates from before are not comparable; `generate_classic` still builds the old levels. Their floors differ in height: give
+  `level.looks["heights"]` to `solve_path`, `Subgoals` and `ShapedDoomEnv`, and `looks` to `write_grid_wad`. `--mechanics-share` is gone: leave it out.
+- Validation plays 28 community maps from packs used nowhere else and 7 Freedoom maps (weight 0 in the score). Never add those packs to
+  `realmaps.PACKS`. E1M5, E2M5, E3M5 and E4M5 were practice maps for runs started before 2027-01-01. Get the packs with `python -m doomai.fetch_wads`.
 
 - USE and SELECT_NEXT_WEAPON fire only on a fresh press; pressing USE on a moving door reverses it.
 - Killing every enemy does not end a map; only the exit, death or the tick cap do.

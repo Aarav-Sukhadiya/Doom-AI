@@ -526,7 +526,6 @@ def main(argv=None) -> None:
     p.add_argument("--fire-mask", action="store_true", help="block ATTACK when no enemy is in view (action mask from observation fields)")
     p.add_argument("--freedoom-share", type=float, default=0.0, help="share of practice episodes on real Freedoom maps, Freedoom 2 MAP01-28 and Freedoom 1 (logged as tier 8)")
     p.add_argument("--freedoom-maps", default="", help="comma list of real maps practice may use (MAP01.. from Freedoom 2, E1M1.. from Freedoom 1); empty = all practice maps")
-    p.add_argument("--mechanics-share", type=float, default=0.0, help="share of tier 2-4 practice levels with lifts, remote switches and gates, and teleporters")
     p.add_argument("--gauntlet-ammo", type=int, default=0, help="extra ammo pickups added to every tier 5-7 practice level (test levels unchanged)")
     p.add_argument("--weapon-mask", action="store_true", help="allow the next-weapon press only with the fist out and ammo in stock (action mask from vitals)")
     p.add_argument("--combat-raise-at", type=float, default=0.75, help="--ramp: raise a tier's level when its exit rate passes this")
@@ -555,7 +554,8 @@ def main(argv=None) -> None:
     p.add_argument("--pool-exit-hint", type=float, default=0.05, help="exit-hint shaping on pool maps: reward per 64 units closer to the exit")
     p.add_argument("--pool-manifest", default=None, help="pool manifest (default training/doomai/pool/manifest.json)")
     p.add_argument("--eval-pool", type=int, default=0, help="background validation also plays this many maps of the pool's val split (reported separately)")
-    p.add_argument("--eval-freedoom", action="store_true", help="background validation also plays held-out Freedoom 2 MAP29, MAP30 and MAP32")
+    p.add_argument("--eval-freedoom", action=argparse.BooleanOptionalAction, default=True, help="background validation also plays the held-out Freedoom maps (realmaps.FREEDOOM_HELD_OUT)")
+    p.add_argument("--eval-packs", type=int, default=28, help="background validation also plays this many community maps never practised on (realmaps.VALIDATION_MAPS, all 28 by default; those on disk); 0 = off")
     p.add_argument("--lstm", action="store_true", help="LSTM memory instead of the GRU (config key rnn; needs a fresh start or an LSTM checkpoint)")
     args = p.parse_args(argv)
     if args.rollout % args.chunk:
@@ -677,7 +677,7 @@ def main(argv=None) -> None:
     workers = Workers(args.workers, args.envs_per_worker, difficulty, weights, args.seed * 1000, map_dir,
                       reward=reward_options(args), freedoom_share=args.freedoom_share,
                       tracker_cfg=config,
-                      practice={"mechanics_share": args.mechanics_share, "gauntlet_ammo": args.gauntlet_ammo,
+                      practice={"gauntlet_ammo": args.gauntlet_ammo,
                                 "packs": args.packs, "real_skill_p": args.real_skill_p, "near_exit": args.near_exit,
                                 "freedoom_maps": [m.strip().upper() for m in args.freedoom_maps.split(",") if m.strip()],
                                 "scatter_share": args.scatter_share, "terrain_share": args.terrain_share, "truth": args.priv_critic,
@@ -1015,7 +1015,7 @@ def main(argv=None) -> None:
             evaluator = (update, out, subprocess.Popen(
                 ["nice", "-n", "10", sys.executable, "-m", "doomai.evaluate", "--weights", str(snap), "--split", "val",
                  "--per-tier", str(args.eval_per_tier), "--procs", str(args.eval_procs), "--out", str(out)]
-                + (["--freedoom-maps", "29", "32"] if args.eval_freedoom else [])
+                + (["--freedoom-held-out"] if args.eval_freedoom else []) + ["--packs", str(args.eval_packs)]
                 + (["--scatter", str(args.eval_per_tier)] if args.scatter_share else [])
                 + (["--pool", str(args.eval_pool)] + (["--pool-manifest", args.pool_manifest] if args.pool_manifest else []) if args.eval_pool else []),
                 cwd=str(REPO), env=dict(os.environ, PYTHONPATH=str(REPO / "training")),

@@ -4,7 +4,8 @@ import numpy as np
 import pytest
 import torch
 
-from doomai.maps.generate import HARD, WEAK, generate
+from doomai.maps.generate import HARD, WEAK
+from doomai.maps.generate import generate_classic as generate
 from doomnet import DoomNet, observe, sample, stack
 from doomobs import WEAPON_HEAD, weapon_ok
 from doom_env import spaces as S

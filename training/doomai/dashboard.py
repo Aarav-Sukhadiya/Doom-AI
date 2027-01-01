@@ -19,7 +19,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from doomai.envs.shaped import REWARD
-from doomai.tiers import FREEDOOM, POOL_BASE, SCATTER, practice_row_now
+from doomai.tiers import FREEDOOM, PACKS, POOL_BASE, SCATTER, practice_row_now
 
 REPO = Path(__file__).resolve().parents[2]
 RUNS = REPO / "runs"
@@ -88,13 +88,13 @@ def validations(run: str, old_tiers: bool) -> list[dict]:
             if not isinstance(r, dict):
                 continue
             m = re.fullmatch(r"(tier|pool_t)(\d+)", name)
-            t = {"freedoom2": FREEDOOM, "scatter": SCATTER}.get(name)
+            t = {"freedoom2": FREEDOOM, "packs": PACKS, "scatter": SCATTER}.get(name)
             if m:
                 t = int(m[2]) + (POOL_BASE if m[1] == "pool_t" else 0)
                 if old_tiers and m[1] == "tier" and t == 4:  # the gauntlet was tier 4 before the 7-tier split
                     t = 5
             if t is not None:
-                kinds[str(t)] = {k: r.get(k) for k in ("exit", "dead", "n")}
+                kinds[str(t)] = {k: r.get(k) for k in ("exit", "dead", "route", "n")}
         out.append({"update": int(re.search(r"_u(\d+)", f.name)[1]), "score": s.get("score"), "noise": s.get("score_noise"), "kinds": kinds})
     return sorted(out, key=lambda v: v["update"])
 

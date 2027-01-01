@@ -122,7 +122,7 @@ def _walk_with_subgoal(tmp_path, grid, scale=0.05):
 
 
 def test_subgoal_shaping_rewards_progress_through_key_lock_exit(tmp_path):
-    from doomai.maps.generate import generate
+    from doomai.maps.generate import generate_classic as generate
 
     for tier in (3, 4):
         level = generate(tier, 9, difficulty=0.5)
@@ -189,7 +189,7 @@ def test_weapon_pickups_counted_and_upgrades_judged_against_the_gun_in_hand(tmp_
 
 
 def test_weapons_added_without_changing_layout():
-    from doomai.maps.generate import generate
+    from doomai.maps.generate import generate_classic as generate
 
     with_weapon = 0
     for seed in range(40):

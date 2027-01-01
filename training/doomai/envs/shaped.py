@@ -212,6 +212,10 @@ class ShapedDoomEnv(DoomEnv):
             return None
         return self._hint.potential(self._locator.locate(st["x"], st["y"]), st["x"], st["y"], held_colours(keys) | self._barriers_moved(st))
 
+    def exit_distance(self) -> float | None:
+        """Walking distance left to the exit by the exit hint, None without one (generated levels, or the hint switched off)."""
+        return None if self._hint_phi is None else -self._hint_phi
+
     def _barriers_moved(self, st) -> int:
         """Bits of the hint's barriers whose floor or ceiling has moved at any time this game. They stay set when a lift goes
         back up, or riding it would cost the reward again and calling it over and over would pay."""

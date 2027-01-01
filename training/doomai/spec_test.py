@@ -90,14 +90,14 @@ def play(job, temperature: float | None = None) -> dict:
             wad, mname = map_name.split("|")
             ticks = 0
         else:
-            from doomai.maps.generate import generate
+            from doomai.maps.generate import generate, generate_classic
             from doomai.maps.grid import write_grid_wad
             from doomai.maps.scatter import TEST_TIER, generate_scatter
 
             if tier == SCATTER:
                 level = generate_scatter(TEST_TIER, seed)
             else:
-                level = generate(3 if tier == MECHANICS else tier, seed, difficulty=1.0, mechanics=tier == MECHANICS)
+                level = generate_classic(3, seed, mechanics=True) if tier == MECHANICS else generate(tier, seed, difficulty=1.0)
             wad = str(write_grid_wad(level.grid, Path(tmp) / "m.wad", player_angle=level.player_angle, looks=level.looks))
             mname, ticks = "MAP01", level.episode_ticks
         env = ShapedDoomEnv(wad, mname, episode_ticks=ticks or 4200, auto_ticks=not ticks)  # real maps (ticks 0): sized to the map

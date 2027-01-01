@@ -62,7 +62,7 @@ def main() -> None:
                 print("auto-ship replaced the agent on GitHub: now watching the new one", flush=True)
             if kind == "tier":
                 level = generate(a, b, difficulty=1.0)
-                wad = str(write_grid_wad(level.grid, Path(tmp) / f"l{n % 2}.wad", player_angle=level.player_angle))
+                wad = str(write_grid_wad(level.grid, Path(tmp) / f"l{n % 2}.wad", player_angle=level.player_angle, looks=level.looks))
                 map_name, ticks, name = "MAP01", level.episode_ticks, f"tier {a} test level {b}"
             else:
                 wad, map_name, ticks, name = a, b, 0, f"Freedoom 2 {b}"  # 0: sized to the map

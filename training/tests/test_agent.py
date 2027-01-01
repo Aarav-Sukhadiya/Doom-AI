@@ -27,7 +27,7 @@ def _agent():
 def test_long_episode_stays_finite_and_errors_fall_back(tmp_path):
     agent = _agent()
     level = max((generate(4, s, 1.0) for s in range(40, 46)), key=lambda lv: len(lv.grid))
-    env = make_env(str(write_grid_wad(level.grid, tmp_path / "m.wad", player_angle=level.player_angle)), "MAP01", episode_ticks=level.episode_ticks)
+    env = make_env(str(write_grid_wad(level.grid, tmp_path / "m.wad", player_angle=level.player_angle, looks=level.looks)), "MAP01", episode_ticks=level.episode_ticks)
     obs, _ = env.reset(seed=0)
     agent.reset()
     steps = 0

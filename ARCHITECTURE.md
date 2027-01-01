@@ -100,16 +100,18 @@ branch (`submission/weights/config.json`). Inference takes about 2 ms per decisi
   are plain); rollout decisions replay CUDA graphs.
   The learning rate was 2e-4, then 1e-4 and 5e-5 for the last hours (a resumed run uses the `--lr` given).
 - **Levels** (`maps/`): `grid.py` compiles ASCII layouts into UDMF maps with doors, coloured locked doors, keys,
-  enemies, items, weapons and both exit kinds. `generate.py` makes tiers 1 to 7 at a difficulty from 0 to 1 (1 combat, 2 rooms, 3 one keycard, 4 two
-  keycards in either order, 5 the gauntlet with nested locks, 6 a bigger gauntlet, 7 the complex gauntlet; tiers
-  1, 2, 3 and 5 stand in for the official categories, see `tiers.py`),
+  enemies, items, weapons and both exit kinds. `ladder.py` makes tiers 1 to 7 at a difficulty from 0 to 1: 1 plain
+  flat rooms, 2 rooms and doors, 3 stairs, loops and a keycard, 4 lifts, drops, switch-opened gates and damage floors, 5 and 6 all of it at
+  40% and 65% of a real map's floor, 7 the medians of the Freedoom and community maps (2300 cells, 5500 units of walking, 110 monsters, 35
+  decorations). It builds on the scattered rooms of `scatter.py` and the heights of `terrain.py`. `generate.generate()` is the way in;
+  `generate_classic()` keeps the flat tiers used until 2027-01-01 (combat, rooms, one key, two keys and three gauntlets). Every style
   checks every level is solvable with a key-aware search, and splits seeds 80/10/10 into training, validation and
-  locked test levels. The agent also practises on Freedoom 2 MAP01-28 and Freedoom 1 E1M1-E4M9 (not the E2M8 and E3M8 boss maps, which have no exit line) (15 to 18% of games,
+  locked test levels. The agent also practises on Freedoom 2 MAP01-28 and Freedoom 1 E1M1-E4M9 (not the E2M8 and E3M8 boss maps, which have no exit line, nor E1M5, E2M5, E3M5 and E4M5, kept for validation) (15 to 18% of games,
   sometimes at easier skill); Freedoom 2 MAP29, MAP30 and MAP32 are only used for testing (MAP21-28 joined
   practice in main21; MAP31 starts the player in a cage).
-- **Real-map mechanics** (practice only, `--mechanics-share`): tier 2-6 levels can get a raised room reached by a
-  lift, a gate on the route that only a remote switch elsewhere opens, and an exit room reachable only through a
-  teleporter, the things Freedoom maps are full of. The spec test reports these levels as their own row.
+- **Real maps in validation**: background validation plays 28 maps of seven community packs that are used nowhere else
+  (`--eval-packs`, `realmaps.VALIDATION_MAPS`) and the seven held-out Freedoom maps (`--eval-freedoom`). They weigh 0 in the score;
+  their rows give exits and `route`, the share of the way to the exit the agent covered at most.
 - **Curriculum** (`--ramp`): each tier has one level from 0 to 1 that sets both its layout size and its enemies. It starts at 0
   (small, no enemies), rises by `--combat-step` (0.1) past `--combat-raise-at` exits (75%) over `--combat-games` games, and falls
   by 0.05 below 15% (`ppo.sync_step`). The rule judges only games that started after the tier's last change and at least that

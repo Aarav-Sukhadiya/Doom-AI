@@ -16,7 +16,8 @@ import doomai.envs.shaped as shaped
 from doom_env import make_env
 from doom_env.mapinfo import load_mapinfo
 from doomai.envs.shaped import ShapedDoomEnv
-from doomai.maps.generate import DIRS, KEYS, generate, solve_path
+from doomai.maps.generate import DIRS, KEYS, solve_path
+from doomai.maps.generate import generate_classic as generate
 from doomai.maps.grid import compile_grid, write_grid_wad
 from doomai.maps.walker import walk
 from doomai.worker import worker_main
@@ -323,11 +324,15 @@ def test_worker_builds_scattered_levels_of_the_drawn_tier(tmp_path, monkeypatch,
         assert all(s["scatter_tier"] == 5.0 and s["level_enemies"] > 0 and s["sectors"] >= 1 for s in ends)
 
 
-def test_worker_builds_the_same_levels_as_before_when_it_is_off(tmp_path, monkeypatch):
-    # The first three practice levels, taken from the worker as it was before it knew this style.
-    # (Taken again on 2027-01-01: without --hard-share the worker makes one random draw less per level.)
-    grids, _ = play_worker(tmp_path, monkeypatch, 5, {"mechanics_share": 0.3, "scatter_share": 0.0})
-    assert hashlib.sha1("\n\n".join(grids[:3]).encode()).hexdigest()[:12] == "ce8f74e84757"
+def test_worker_builds_the_normal_levels_when_it_is_off(tmp_path, monkeypatch):
+    from doomai.maps.generate import generate as tiers
+
+    asked = []
+    monkeypatch.setattr("doomai.maps.generate.generate", lambda *a, **k: asked.append((a, k)) or tiers(*a, **k))
+    off, _ = play_worker(tmp_path / "off", monkeypatch, 5, {"scatter_share": 0.0})
+    assert len(asked) >= 3 and off[:3] == [tiers(*a, **k).grid for a, k in asked[:3]]
+    absent, _ = play_worker(tmp_path / "absent", monkeypatch, 5, {})
+    assert absent[:3] == off[:3]  # no random draw is spent on it
 
 
 def test_practice_uses_training_seeds_and_the_tiers_own_settings(tmp_path, monkeypatch):

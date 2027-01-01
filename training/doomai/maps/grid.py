@@ -7,6 +7,9 @@ Legend (one character per 64x64 cell; row 0 is the top / north edge):
   r/b/y  red/blue/yellow key card
   z zombieman  s shotgun guy  c chaingunner  i imp  d demon  k cacodemon  l lost soul
   h stimpack  m medikit  a clip  e shell box  g shotgun  n chaingun  o green armor  v armor bonus
+More of what real maps hold (doomai.maps.ladder):
+  q spectre  H hell knight  V revenant  M mancubus  A arachnotron  O baron
+  u bullet box  U shells  J rocket box  w super shotgun  j rocket launcher  W soulsphere
 Mechanics found in real maps (used by practice levels only):
   L  lift: raised to the high floor; USE its face from below to lower it, ride it up
   =  high floor (96 units up), reached by a lift; things and exits in a high area sit on it
@@ -48,6 +51,8 @@ THINGS = {
     "z": 3004, "s": 9, "c": 65, "i": 3001, "d": 3002, "k": 3005, "l": 3006,
     "h": 2011, "m": 2012, "a": 2007, "e": 2049, "g": 2001, "n": 2002, "o": 2018, "v": 2015,
     "t": 14,
+    "q": 58, "H": 69, "V": 66, "M": 67, "A": 68, "O": 3003,
+    "u": 2048, "U": 2008, "J": 2046, "w": 82, "j": 2003, "W": 2013,
 }
 HIGH = 96  # floor height of "=" areas and of a raised lift
 LIFT_TAG, GATE_TAG, TELEPORT_TID = 10, 20, 1
@@ -58,6 +63,29 @@ CEILINGS = ("CEIL1_1", "CEIL3_3", "CEIL3_5", "CEIL4_2", "CEIL5_1", "FLAT20")
 FLOOR_HEIGHTS = (0, 0, 8, 16, 24)
 HEAD_ROOM = (96, 112, 128, 160, 192)
 LIGHTS = tuple(range(112, 256, 16))
+
+# Looks of ladder levels (looks["areas"]): textures the Freedoom 2 maps use, a spread of light levels, damage floors.
+REAL_WALLS = (
+    "STARTAN2", "STARTAN3", "STARGR1", "STARGR2", "STARG1", "STARG2", "STARBR2", "STONE", "STONE2", "STONE3", "STONE6", "METAL", "METAL1",
+    "METAL2", "METAL3", "METAL5", "BROWN1", "BROWN96", "BROWNGRN", "BROWNHUG", "BRONZE1", "BRONZE3", "BRICK1", "BRICK8", "BRICK10", "BIGBRIK1",
+    "BIGBRIK2", "GRAY1", "GRAY7", "GRAYBIG", "GSTONE1", "MARBLE1", "MARBGRAY", "ROCK4", "ROCK5", "ROCKRED1", "TANROCK5", "ASHWALL2", "ASHWALL4",
+    "ASHWALL7", "TEKGREN1", "TEKGREN2", "TEKGREN3", "TEKWALL1", "TEKWALL4", "TEKWALL6", "COMPBLUE", "COMPTILE", "SHAWN1", "SHAWN2", "SILVER1",
+    "WOOD1", "WOOD8", "WOODMET1", "CEMENT7", "SP_HOT1", "REDWALL", "PIPEWAL1", "ICKWALL1", "BSTONE2",
+)
+REAL_ACCENTS = (
+    "SUPPORT2", "SUPPORT3", "COMPSTA1", "COMPSTA2", "COMPTALL", "COMPWERD", "COMPUTE1", "COMPSPAN", "COMP2", "LITE3", "LITE4", "LITE5", "LITEBLU1",
+    "LITEBLU4", "PIPES", "SPACEW3", "EGSUPRT3", "AQSUPP04", "AQSUPP08", "MARBFACE", "SKULWAL3", "SFALL1", "WFALL1", "PLANET1", "METAL7",
+)
+REAL_FLATS = (
+    "FLOOR0_1", "FLOOR0_3", "FLOOR1_6", "FLOOR4_6", "FLOOR4_8", "FLOOR5_1", "FLOOR5_3", "FLOOR6_1", "FLOOR6_2", "FLOOR7_1", "FLOOR7_2", "FLAT1",
+    "FLAT3", "FLAT5_2", "FLAT5_3", "FLAT5_4", "FLAT5_5", "FLAT10", "FLAT14", "FLAT19", "FLAT20", "FLAT22", "FLAT23", "SLIME13", "SLIME14", "SLIME15",
+    "SLIME16", "MFLR8_1", "MFLR8_2", "RROCK03", "RROCK04", "RROCK09", "RROCK10", "RROCK11", "RROCK16", "RROCK17", "RROCK18", "RROCK19", "DEM1_5",
+    "DEM1_6", "GRASS1", "CEIL5_1", "CEIL5_2",
+)
+REAL_CEILINGS = CEILINGS + ("CEIL5_2", "FLAT5_4", "FLAT19", "FLAT23", "FLOOR7_1", "MFLR8_1", "RROCK03", "SLIME14", "SLIME15")
+REAL_LIGHTS = (96, 112, 128, 128, 144, 144, 144, 160, 160, 160, 176, 176, 192, 208, 224)
+POOL_FLATS = ("NUKAGE1", "LAVA1", "SLIME01")
+DAMAGE_FLOOR = 69  # UDMF sector special: 5 damage a second or so, Doom's nukage
 
 SOLID = {"#", "X", "S"}
 KNOWN = SOLID | set(DOOR_STYLE) | set(THINGS) | {".", "E", "T", "L", "=", "G"}
@@ -185,6 +213,39 @@ def _looks(owner: list[list[int]], groups: list, region: list[list[int]], seed: 
     return out
 
 
+def _area_looks(owner: list[list[int]], groups: list, region: list[list[int]], looks: dict) -> list[dict]:
+    """Like _looks for ladder levels: looks["areas"] says what each region is, {"kind": room, hall, sky, patch or pool, "of": the
+    region a patch or pool lies in}. Sectors of one region share one look, whatever their heights."""
+    rng = random.Random(f"areas-{looks['seed']}")
+    theme = rng.sample(REAL_WALLS, 12 if len(looks["areas"]) < 60 else 30), rng.sample(REAL_FLATS, 24)  # a map keeps to part of the textures
+    areas: list[dict] = []
+    for area in looks["areas"]:
+        if "of" in area:  # a patch of light or another floor in a room, or a pool
+            look = dict(areas[area["of"]])
+            look["light"] = rng.choice(REAL_LIGHTS) if area["kind"] == "patch" else max(look["light"], 160)
+            if area["kind"] == "pool":
+                look.update(flat=rng.choice(POOL_FLATS), special=DAMAGE_FLOOR)
+            elif rng.random() < 0.6:
+                look.update(flat=rng.choice(theme[1]), wall=rng.choice(theme[0]))
+        else:
+            sky = area["kind"] == "sky"
+            look = {"floor": 0, "ceiling": rng.choice((192, 256, 320)) if sky else rng.choice(HEAD_ROOM), "light": rng.choice((192, 208, 224, 255)) if sky else rng.choice(REAL_LIGHTS),
+                    "flat": rng.choice(theme[1]), "top": "F_SKY1" if sky else rng.choice(REAL_CEILINGS), "wall": rng.choice(theme[0])}
+            if area["kind"] == "pool":
+                look.update(flat=rng.choice(POOL_FLATS), special=DAMAGE_FLOOR)
+        areas.append(look)
+    where = {sid: region[r][c] for r, row in enumerate(owner) for c, sid in enumerate(row) if sid >= 0}
+    out = []
+    for sid, (kind, _ch) in enumerate(groups):
+        look = dict(areas[where[sid]])
+        if kind == "door":
+            look = dict(look, flat="FLAT5_4", wall="DOORTRAK")
+        elif kind == "exit":
+            look = dict(look, flat="GATE3", light=255)
+        out.append(look)
+    return out
+
+
 def _set_heights(look: list[dict], groups: list, owner: list[list[int]], heights: list[list[int]]) -> None:
     """Put every sector's floor at its cells' height, with head room above the highest floor beside it; tag lifts and gates."""
     rows, cols, top = len(owner), len(owner[0]), {}
@@ -211,7 +272,9 @@ def _set_heights(look: list[dict], groups: list, owner: list[list[int]], heights
 def compile_grid(grid: str, style_seed: int | None = None, player_angle: int = 0, looks: dict | None = None) -> str:
     """Return the TEXTMAP text for an ASCII layout. looks (scattered-room levels, Level.looks) lists the rooms as
     (row, column, height, width) and gives each room and corridor its own sector, heights, light and textures.
-    looks["heights"] (doomai.maps.terrain) sets the floor of every cell; a lift's is where it waits, raised."""
+    looks["heights"] (doomai.maps.terrain) sets the floor of every cell; a lift's is where it waits, raised.
+    Ladder levels (doomai.maps.ladder) give, in place of the rooms, "region" (the area of every cell) and "areas" (see _area_looks),
+    "wedges" (row, column, corner: that corner of the floor cell is cut off by a diagonal wall) and "decor" (row, column, thing type)."""
     cells = _parse(grid)
     unknown = {ch for line in cells for ch in line} - KNOWN
     if unknown:
@@ -223,12 +286,14 @@ def compile_grid(grid: str, style_seed: int | None = None, player_angle: int = 0
     if looks:
         if set(grid) & set("=Tt" if heights else "L=TtSG"):
             raise ValueError("looks cannot be combined with lifts, high floors, teleporters or gates")
-        region = [[-1] * cols for _ in range(rows)]
-        for k, (r0, c0, h, w) in enumerate(looks["rooms"]):
+        region = looks["region"] if "region" in looks else [[-1] * cols for _ in range(rows)]
+        for k, (r0, c0, h, w) in enumerate(looks.get("rooms", ())):
             for r in range(r0, r0 + h):
                 region[r][c0 : c0 + w] = [k] * w
     owner, groups = _sectors(cells, level, region if not heights else [list(zip(*row)) for row in zip(region, heights)])
-    look = _looks(owner, groups, region, looks["seed"]) if looks else None
+    areas = bool(looks) and "areas" in looks
+    look = _area_looks(owner, groups, region, looks) if areas else _looks(owner, groups, region, looks["seed"]) if looks else None
+    wedges = {(r, c): corner for r, c, corner in looks.get("wedges", ())} if looks else {}
     if heights:
         look = [dict(v) for v in look]
         _set_heights(look, groups, owner, heights)
@@ -256,7 +321,7 @@ def compile_grid(grid: str, style_seed: int | None = None, player_angle: int = 0
         lo = HIGH if len(group) > 2 else 0
         if look:
             v = look[sid]
-            tag = f' id = {v["id"]};' if "id" in v else ""
+            tag = (f' id = {v["id"]};' if "id" in v else "") + (f' special = {v["special"]};' if "special" in v else "")
             b.sectors.append(
                 f'sector {{ texturefloor = "{v["flat"]}"; textureceiling = "{v["top"]}"; heightfloor = {v["floor"]}; heightceiling = {v["ceiling"]}; lightlevel = {v["light"]};{tag} }}'
             )
@@ -318,7 +383,13 @@ def compile_grid(grid: str, style_seed: int | None = None, player_angle: int = 0
             sid = owner[r][c]
             if sid < 0:
                 continue
+            corner = wedges.get((r, c), "")
+            if corner:  # one diagonal wall in place of the two sides that meet in this corner
+                first, last = {"NE": "NE", "SE": "ES", "SW": "SW", "NW": "WN"}[corner]
+                add_run(("wall", sid, corner, (r, c), False), _edge(r, c, first, rows)[0], _edge(r, c, last, rows)[1])
             for side, (dy, dx) in NEIGHBOUR.items():
+                if side in corner:
+                    continue
                 ny, nx = r + dy, c + dx
                 inside = 0 <= ny < rows and 0 <= nx < cols
                 nsid = owner[ny][nx] if inside else -1
@@ -352,7 +423,11 @@ def compile_grid(grid: str, style_seed: int | None = None, player_angle: int = 0
                         f"linedef {{ v1 = {v1}; v2 = {v2}; sidefront = {front}; blocking = true; dontpegbottom = true; special = 243; playeruse = true; }}"
                     )
                 else:
-                    front = b.side(sid, middle=wall_texture(sid))
+                    texture = wall_texture(sid)
+                    if areas and groups[sid][0] == "room":
+                        panel = random.Random(f"panel-{looks['seed']}-{start}-{end}")
+                        texture = panel.choice(REAL_ACCENTS) if panel.random() < 0.2 else texture
+                    front = b.side(sid, middle=texture)
                     b.linedefs.append(
                         f"linedef {{ v1 = {v1}; v2 = {v2}; sidefront = {front}; blocking = true; dontpegbottom = true; }}"
                     )
@@ -425,6 +500,11 @@ def compile_grid(grid: str, style_seed: int | None = None, player_angle: int = 0
             things.append(
                 f"thing {{ {tid}x = {x:.1f}; y = {y:.1f}; angle = {angle}; type = {THINGS[ch]}; skill1 = true; skill2 = true; skill3 = true; skill4 = true; skill5 = true; single = true; }}"
             )
+
+    for r, c, kind in looks.get("decor", ()) if looks else ():
+        things.append(
+            f"thing {{ x = {c * CELL + CELL / 2:.1f}; y = {(rows - 1 - r) * CELL + CELL / 2:.1f}; angle = 0; type = {kind}; skill1 = true; skill2 = true; skill3 = true; skill4 = true; skill5 = true; single = true; }}"
+        )
 
     verts = sorted(b.vertices.items(), key=lambda kv: kv[1])
     out = ['namespace = "zdoom";']

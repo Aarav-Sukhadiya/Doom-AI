@@ -64,7 +64,7 @@ def test_trainer_and_agent_agree_with_every_new_input(tmp_path, monkeypatch):
     agent = module.DoomAgent(S.observation_space(), S.action_space(), "cpu")
 
     level = generate(3, 321)
-    env = make_env(str(write_grid_wad(level.grid, tmp_path / "m.wad", player_angle=level.player_angle)), "MAP01", episode_ticks=level.episode_ticks)
+    env = make_env(str(write_grid_wad(level.grid, tmp_path / "m.wad", player_angle=level.player_angle, looks=level.looks)), "MAP01", episode_ticks=level.episode_ticks)
     obs, _ = env.reset(seed=2)
     agent.reset()
     tracker = LandmarkTracker.from_config(ALL_ON)

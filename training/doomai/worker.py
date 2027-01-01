@@ -33,7 +33,7 @@ GAUNTLET_TIERS = (5, 6, 7)  # the gauntlet tiers: --gauntlet-ammo adds ammo to t
 TELEPORT_JUMP = 96.0  # map units moved in one decision (walking covers about 30) that only a teleport explains
 POOL_EXIT_HINT = 0.05  # default exit-hint shaping on pool maps (reward per 64 units closer to the exit)
 FREEDOOM_TRAIN_MAPS = 28  # Freedoom 2 MAP01-28; MAP29, 30 and 32 are held out for testing, MAP31 is a cage
-FREEDOOM1_MAPS = [f"E{e}M{m}" for e in range(1, 5) for m in range(1, 10) if f"E{e}M{m}" not in ("E2M8", "E3M8")]  # boss maps: no exit line
+FREEDOOM1_MAPS = [f"E{e}M{m}" for e in range(1, 5) for m in range(1, 10) if f"E{e}M{m}" not in ("E2M8", "E3M8")]  # boss maps: no exit line; realmaps.FREEDOOM_HELD_OUT leaves more out of practice
 REAL_MAP_SKILLS = (1, 2, 3)
 REAL_MAP_SKILL_P = (0.1, 0.2, 0.7)
 REAL_MAP_SKILL_P_FIRST = (0.6, 0.3, 0.1)  # with --ramp, when real maps first appear: mostly few, weak monsters
@@ -128,7 +128,7 @@ def worker_main(remote, worker_id: int, envs_per_worker: int, difficulty, weight
 
     def contents(grid: str) -> dict:
         n = lambda kinds: float(sum(grid.count(c) for c in kinds))  # noqa: E731
-        return {"level_enemies": n("zsidckl"), "level_hard": n("ckl"), "level_health": n("hm"), "level_ammo": n("ae"), "level_weapons": n("gn")}
+        return {"level_enemies": n("zsidcklqHVMAO"), "level_hard": n("cklHVMAO"), "level_health": n("hmW"), "level_ammo": n("aeuUJ"), "level_weapons": n("gnwj")}
 
     def real_game(i, kind, wad, map_name, **kwargs):
         """A real-map game, with --real-ramp only as many monsters as the level of its kind says."""
@@ -174,7 +174,6 @@ def worker_main(remote, worker_id: int, envs_per_worker: int, difficulty, weight
         d = float(np.clip(difficulty[tier - 1] + build_rng.normal(0, 0.1), 0.0, 1.0))
         # --ramp: the tier's combat level sets the enemies. None = normal enemies.
         c = None if combat is None else round(float(combat[tier - 1]), 2)
-        mech = 2 <= tier <= 6 and build_rng.random() < practice.get("mechanics_share", 0.0)
         ammo = int(practice.get("gauntlet_ammo", 0)) if tier in GAUNTLET_TIERS else 0
         terrain = terrain_share > 0 and tier in SCATTER_TIERS and build_rng.random() < terrain_share
         scatter = not terrain and scatter_share > 0 and tier in SCATTER_TIERS and build_rng.random() < scatter_share
@@ -183,9 +182,9 @@ def worker_main(remote, worker_id: int, envs_per_worker: int, difficulty, weight
         elif scatter:
             level = generate_scatter(tier, int(build_rng.choice(train_seeds)), difficulty=round(d, 2), combat=c, extra_ammo=ammo)
         else:
-            level = generate(tier, int(build_rng.choice(train_seeds)), difficulty=round(d, 2), mechanics=mech, extra_ammo=ammo, combat=c)
+            level = generate(tier, int(build_rng.choice(train_seeds)), difficulty=round(d, 2), extra_ammo=ammo, combat=c)
         env = ShapedDoomEnv(write_level(i, level), "MAP01", episode_ticks=level.episode_ticks, reward=reward_cfg, subgoal_grid=level.grid,
-                            **({"subgoal_heights": level.looks["heights"]} if terrain else {}))
+                            subgoal_heights=(level.looks or {}).get("heights"))
         env.meta = {"difficulty": round(d, 2), "combat": 1.0 if c is None else c, **contents(level.grid), "level_doors": float(level.grid.count("D")),
                     "level_steps": float(level.shortest_steps), "switch_exit": float(level.exit_kind == "switch"), "mechanics": float(bool(level.mechanics))}
         if scatter or terrain:

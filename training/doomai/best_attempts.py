@@ -65,7 +65,7 @@ def map_files(name: str, tier: int, seed: int, freedoom_map) -> tuple[str, str, 
     wad = OUT / name / "level.wad"
     wad.parent.mkdir(parents=True, exist_ok=True)
     if not wad.exists():
-        write_grid_wad(level.grid, wad, player_angle=level.player_angle)
+        write_grid_wad(level.grid, wad, player_angle=level.player_angle, looks=level.looks)
     return str(wad), "MAP01", level.episode_ticks
 
 
