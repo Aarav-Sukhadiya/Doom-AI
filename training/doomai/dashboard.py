@@ -95,7 +95,7 @@ def validations(run: str, old_tiers: bool) -> list[dict]:
                     t = 5
             if t is not None:
                 kinds[str(t)] = {k: r.get(k) for k in ("exit", "dead", "route", "n")}
-        out.append({"update": int(re.search(r"_u(\d+)", f.name)[1]), "score": s.get("score"), "noise": s.get("score_noise"), "kinds": kinds})
+        out.append({"update": int(re.search(r"_u(\d+)", f.name)[1]), "score": s.get("score"), "noise": s.get("score_noise"), "max": s.get("score_max"), "kinds": kinds})
     return sorted(out, key=lambda v: v["update"])
 
 

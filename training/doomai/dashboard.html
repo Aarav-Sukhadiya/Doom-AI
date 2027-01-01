@@ -314,13 +314,13 @@ function render() {
 }
 
 function renderTop() {
-  const L = A.log, live = ok(L.age) && L.age < 300, v = A.validations, v1 = v[v.length - 1], v0 = v[v.length - 2];
+  const L = A.log, live = ok(L.age) && L.age < 300, v = A.validations, v1 = v[v.length - 1], v0 = v.filter(x => v1 && x !== v1 && x.max === v1.max).pop();
   const [gen, real] = GROUPS.map(([, ids]) => pooled(A, ids)), left = live && A.args.hours ? A.args.hours * 60 - L.minutes : null;
   $("status").textContent = (live ? "Training now" : "Not training") + (ok(L.age) ? `, last progress ${since(L.age)}` : "");
   const when = left == null ? null : new Date(Date.now() - L.age * 1e3 + left * 6e4);
   const figs = [
     ["Update", ok(L.update) ? Math.max(L.update, A.update || 0) : A.update ?? "–", L.steps ? `${(L.steps / 1e6).toFixed(1)} million decisions` : ""],
-    ["Validation score", v1 ? num(v1.score) : "–", v1 ? `±${num(v1.noise)} at update ${v1.update}${v0 ? `, was ${num(v0.score)}` : ""}` : "first one comes at update 500"],
+    ["Validation score", v1 ? num(v1.score) + (v1.max ? ` of ${v1.max}` : "") : "–", v1 ? `±${num(v1.noise)} at update ${v1.update}${v0 ? `, was ${num(v0.score)}` : ""}` : "first one comes at update 500"],
     ["Generated levels finished", gen ? pct(gen.exit) : "–", gen ? `${pct(gen.dead)} died, last ${gen.n} games` : "none played"],
     ["Real maps finished", real ? pct(real.exit) : "–", real ? `${pct(real.dead)} died, last ${real.n} games` : "none played"],
     ["Time left", left == null ? "–" : left <= 0 ? "ending" : `${Math.floor(left / 60)} h ${Math.round(left % 60)} min`, when ? `until ${when.toLocaleString([], {weekday: "short", hour: "2-digit", minute: "2-digit"})}` : "not training"],
@@ -401,13 +401,19 @@ function renderRun() {
   const practice = `<section><h3>Exit rate in practice, all levels together</h3>` + chart("", A.updates, [...(R ? both(R, "--plot", true, `, ${R.run}`) : []), ...both(A, "--exit", false, "")],
     {y0: 0, y1: 1, x1: A.update, fmt: pct, axis: true, name: "Exit rate of generated levels and of real maps by update"}, "height:200px") + `<p class="soft">Practice gets harder as the AI improves, so a flat line here can still be progress.</p></section>`;
   if (!vs.length) { $("detail").innerHTML = h + practice + `<section class="soft">No validation yet. They come every 500 updates.</section>`; return; }
-  const top = Math.max(...vs.concat(rv).map(v => v.score + (v.noise || 0)));
+  // Scores from before 2027-01-01 are on another scale: only those like the newest one are drawn together.
+  const max = vs[vs.length - 1].max, like = vs.filter(v => v.max === max), rlike = rv.filter(v => v.max === max);
+  const top = max || Math.max(...like.concat(rlike).map(v => v.score + (v.noise || 0)));
   h += `<section><h3>Validation score</h3>` + chart("", [Math.max(0, vs[0].update - 250), ...vs.map(v => v.update), ...(A.update > vs[vs.length - 1].update ? [A.update] : [])],
-    [...(rv.length ? [{name: R.run, xs: rv.map(v => v.update), ys: rv.map(v => v.score), c: "--plot", dash: true}] : []), {name: "Score", label: "Score", xs: vs.map(v => v.update), ys: vs.map(v => v.score), err: vs.map(v => v.noise), c: "--exit", dots: true}],
-    {y0: 0, y1: Math.ceil(top / 4) * 4, fmt: v => num(v), axis: true, name: "Validation score by update"}, "height:230px") + `<p class="soft">Bars show the margin from the luck of the levels drawn.</p></section>`;
+    [...(rlike.length ? [{name: R.run, xs: rlike.map(v => v.update), ys: rlike.map(v => v.score), c: "--plot", dash: true}] : []), {name: "Score", label: "Score", xs: like.map(v => v.update), ys: like.map(v => v.score), err: like.map(v => v.noise), c: "--exit", dots: true}],
+    {y0: 0, y1: max || Math.ceil(top / 4) * 4, fmt: v => num(v), axis: true, name: "Validation score by update"}, "height:230px") + `<p class="soft">Bars show the margin from the luck of the levels drawn.${max ? " A game earns 10 for the exit, else up to 5 for the share of the way covered. Weights: 1 on tiers 1 to 3, 2 on 4 and 5, 3 on 6 and 7, 6 on the real maps together." : ""}${rv.length && !rlike.length ? ` ${esc(R.run)} was scored on another scale, so its score is not drawn.` : ""}</p></section>`;
   const show = vs.slice(-7), ids = GROUPS.flatMap(g => g[1]).filter(t => show.some(v => v.kinds[t]));
   h += `<section><h3>Validation exit rate, level by level</h3><div class="scroll"><table class="grid-val"><thead><tr><th>At update</th>${show.map(v => `<th>${v.update}</th>`).join("")}</tr></thead><tbody>` +
     ids.map(t => `<tr><td>${KINDS[t][0]} <span class="soft">${KINDS[t][1]}</span></td>${show.map(v => { const r = v.kinds[t]; return `<td${r ? ` title="${pct(r.dead)} died, ${r.n} levels" style="background:color-mix(in srgb, var(--exit) ${Math.round(r.exit * 45)}%, transparent)"` : ""}>${!r ? "–" : r.n < 10 ? `${Math.round(r.exit * r.n)} of ${r.n}` : pct(r.exit)}</td>`; }).join("")}</tr>`).join("") +
+    `</tbody></table></div></section>`;
+  const way = ids.filter(t => show.some(v => v.kinds[t] && ok(v.kinds[t].route)));
+  if (way.length) h += `<section><h3>Validation, share of the way to the exit covered</h3><div class="scroll"><table class="grid-val"><thead><tr><th>At update</th>${show.map(v => `<th>${v.update}</th>`).join("")}</tr></thead><tbody>` +
+    way.map(t => `<tr><td>${KINDS[t][0]} <span class="soft">${KINDS[t][1]}</span></td>${show.map(v => { const r = v.kinds[t], y = r && ok(r.route); return `<td${y ? ` style="background:color-mix(in srgb, var(--exit) ${Math.round(r.route * 45)}%, transparent)"` : ""}>${y ? pct(r.route) : "–"}</td>`; }).join("")}</tr>`).join("") +
     `</tbody></table></div></section>`;
   $("detail").innerHTML = h + practice;
 }

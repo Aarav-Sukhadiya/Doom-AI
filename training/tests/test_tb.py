@@ -33,6 +33,14 @@ def test_feed_follows_a_run_through_a_resume(tmp_path):
     assert len(list((tmp_path / "tb").iterdir())) == 1
 
 
+def test_validation_shows_the_way_covered_and_keeps_the_two_score_scales_apart(tmp_path):
+    f = tmp_path / "eval_u500.json"
+    f.write_text(json.dumps({"summary": {"score": 2.3, "score_max": 10, "packs": {"exit": 0.0, "route": 0.2}}}))
+    assert tb.eval_scalars(f) == {"eval/score_of_10": 2.3, "eval/packs_exit": 0.0, "eval/packs_route": 0.2}
+    f.write_text(json.dumps({"summary": {"score": 14.0, "tier1": {"exit": 1.0}}}))
+    assert tb.eval_scalars(f) == {"eval/score": 14.0, "eval/tier1_exit": 1.0}
+
+
 def test_runs_with_their_own_event_files_are_left_alone(tmp_path):
     assert tb.needs_feed(tmp_path)
     tb.Feed(tmp_path)

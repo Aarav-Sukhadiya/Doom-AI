@@ -188,6 +188,7 @@ def evaluate(weights: str, split: str = "val", per_tier: int = 20, tiers=TIERS, 
         results = workers.map(functools.partial(_run, temperature=temperature), jobs, chunksize=1)
     summary = {}
     summary["score"], summary["score_noise"] = (round(v, 3) for v in score(results))
+    summary["score_max"] = 10  # marks this scale: scores from before 2027-01-01 have no such key and do not compare
     for t in sorted({r["tier"] for r in results}):
         rs = [r for r in results if r["tier"] == t]
         summary[row_name(t)] = {

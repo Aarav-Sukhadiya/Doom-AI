@@ -34,8 +34,10 @@ SUFFIX = ".fromdiag"  # marks the event files written here, the only ones this e
 GENERATED, REAL = r"tier([1-7]|18|19)", r"tier([89]|1[0-4])"
 LAYOUT = {
     "1 Is it winning?": {
-        "Validation score on unseen levels (higher is better)": [r"eval/score$"],
+        "Validation score, 0 to 10 (10 = every exit reached)": [r"eval/score_of_10$"],
+        "Validation score, old scale (runs before 2027-01-01)": [r"eval/score$"],
         "Validation exit rate per kind of level": [r"eval/.*_exit$"],
+        "Validation, share of the way to the exit covered": [r"eval/.*_route$"],
         "Practice exit rate, generated levels (1-7 tiers, 18 scattered)": [GENERATED + r"/exit$"],
         "Practice exit rate, real maps (8 Freedoom, 9 community, 10 near exit, 11-14 pool)": [REAL + r"/exit$"],
         "Level size per tier (1 = full)": [r"curriculum/difficulty_t\d"],
@@ -65,7 +67,10 @@ def scalars(row: dict) -> dict[str, float]:
 
 def eval_scalars(path: Path) -> dict[str, float]:
     s = json.loads(path.read_text())["summary"]
-    return {"eval/score": s["score"], **{f"eval/{name}_exit": r["exit"] for name, r in s.items() if isinstance(r, dict) and "exit" in r}}
+    rows = {name: r for name, r in s.items() if isinstance(r, dict)}
+    # The 0 to 10 score has its own tag: scores from before 2027-01-01 are on another scale.
+    return {"eval/score_of_10" if s.get("score_max") else "eval/score": s["score"], **{f"eval/{n}_exit": r["exit"] for n, r in rows.items() if "exit" in r},
+            **{f"eval/{n}_route": r["route"] for n, r in rows.items() if "route" in r}}
 
 
 class Feed:

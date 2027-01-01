@@ -47,6 +47,13 @@ def test_runs_from_before_the_split_use_todays_tiers(runs):
     assert sorted(d["kinds"]) == ["1", "2", "3", "5"] and list(d["validations"][0]["kinds"]) == ["5"]
 
 
+def test_validations_carry_the_scale_and_the_way_covered(runs):
+    _run(runs, "a", [10])
+    (runs / "a" / "eval_u500.json").write_text(json.dumps({"summary": {"score": 2.3, "score_noise": 0.3, "score_max": 10, "packs": {"exit": 0.0, "dead": 0.8, "route": 0.2, "n": 28}}}))
+    v = dd.run_data("a")["validations"][0]
+    assert v["max"] == 10 and v["kinds"][str(dd.PACKS)] == {"exit": 0.0, "dead": 0.8, "route": 0.2, "n": 28}
+
+
 def test_reward_rules_follow_the_runs_flags(runs):
     args = {"subgoal": 0.05, "exit_hint": 0.25, "shot_miss": 0.01, "pool_share": 0.15, "pool_exit_hint": 0.05}
     rules = dd.reward_rules(args)
