@@ -243,7 +243,7 @@ class LandmarkTracker:
 
     def __init__(self, entity_range: float = 1.0, mapping: bool = False, coarse: bool = False, memo: bool = False,
                  clock: bool = False, ent_vel: bool = False, teleport: bool = False, true_pose: bool = False,
-                 enemy_kind: bool = False):
+                 enemy_kind: bool = False, switches: bool = False):
         """entity_range caps entity distances (in RAY_RANGE units); the entity list reaches 4 (4096 units).
         mapping=True also builds a LevelMap (map_view()); coarse=True adds its 256-unit view (coarse_view()).
         memo keeps several keys, locked doors and doors (memo()); clock counts decisions (clock());
@@ -251,7 +251,8 @@ class LandmarkTracker:
         rays show the player was moved (teleporter), since the dead-reckoned position is then wrong.
         true_pose uses obs["pose"] (ShapedDoomEnv adds it) instead of dead reckoning; nothing is cleared at a
         teleport then, because the position stays right. Observations without a pose fall back to dead reckoning.
-        enemy_kind asks observe() for the exact kind of each visible enemy (ShapedDoomEnv adds the names)."""
+        enemy_kind asks observe() for the exact kind of each visible enemy (ShapedDoomEnv adds the names);
+        switches asks it for the switches in line of sight (ShapedDoomEnv adds them)."""
         self.entity_range = float(entity_range)
         self.mapping = bool(mapping or coarse)
         self.level_map = LevelMap(coarse=coarse) if self.mapping else None
@@ -259,6 +260,7 @@ class LandmarkTracker:
         self.ent_vel, self.teleport = bool(ent_vel), bool(teleport)
         self.true_pose = bool(true_pose)
         self.enemy_kind = bool(enemy_kind)
+        self.switches = bool(switches)
         self.odo = Odometry()
         self.reset()
 
@@ -269,7 +271,7 @@ class LandmarkTracker:
                    coarse=bool(config.get("coarse_map", False)), memo=bool(config.get("memo", False)),
                    clock=bool(config.get("clock", False)), ent_vel=bool(config.get("ent_vel", False)),
                    teleport=bool(config.get("teleport", False)), true_pose=bool(config.get("true_pose", False)),
-                   enemy_kind=bool(config.get("enemy_kind", False)))
+                   enemy_kind=bool(config.get("enemy_kind", False)), switches=bool(config.get("switches", False)))
 
     def reset(self) -> None:
         self.odo.reset()

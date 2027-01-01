@@ -1,7 +1,7 @@
 """Training environment: the official DoomEnv plus our shaped reward (PRD section C5).
 
 Observations are the official ones plus "pose", the player's true position, and "enemy_name", the names of the
-visible enemies, which only trackers with true_pose and enemy_kind read. Every reward term is computed from privileged_state(), sector_polygons() and engine game
+visible enemies, and "switches", the switches in line of sight, which only trackers with true_pose, enemy_kind and switches read. Every reward term is computed from privileged_state(), sector_polygons() and engine game
 variables. Per-term rewards are returned in info["reward_terms"] for logging.
 """
 
@@ -17,6 +17,7 @@ from doom_env import spaces as S
 from doom_env.wrapper import GAME_VARIABLES, DoomEnv
 
 from doomai.envs.exithint import held_colours
+from doomai.envs.switches import Switches, facing
 from doomai.envs.thin import game_args
 
 REWARD = {
@@ -53,6 +54,8 @@ REWARD = {
     "shot_hit": 0.0,  # a decision whose shots hurt something
     "shot_miss": 0.0,  # a decision whose shots hurt nothing (guns that hit at once: not rockets or plasma)
     "turn_flip": 0.0,  # turning one way right after turning the other way
+    "switch_face": 0.0,  # --switch-reward: standing at the exit switch and facing it (doomai.envs.switches.facing); only its change pays
+    "switch_press": 0.0,  # --switch-reward: leaving the level by pressing its exit switch
     "living": -0.001,
     "subgoal": 0.0,
     "subgoal_exit_boost": 2.0,
@@ -145,6 +148,7 @@ class ShapedDoomEnv(DoomEnv):
         with game_args(engine_args):
             super().__init__(*args, **kwargs)
         self._monsters = 0
+        self._switches = Switches(self.wad, self.map_name)
         self.reward_cfg = dict(REWARD, **(reward or {}))
         self._locator: SectorLocator | None = None
         self._subgoals = None
@@ -179,10 +183,13 @@ class ShapedDoomEnv(DoomEnv):
 
     def _observe(self, state, first: bool = False) -> dict:
         """The official observation plus "pose", the true (x, y, angle), and "enemy_name", the class name of each visible
-        enemy; only trackers with true_pose and enemy_kind read them."""
+        enemy, and "switches", the switches in line of sight; only trackers with true_pose, enemy_kind and switches read them."""
         obs = super()._observe(state, first=first)
         obs["pose"] = np.array([self._last_vars[i] for i in POSE_VARS], np.float64)
         obs["enemy_name"] = self._enemy_names(state, obs)
+        if first:
+            self._switches.reset()
+        obs["switches"] = self._switches.view(*obs["pose"], self._geometry)
         if first:
             self._monsters = sum(o.category == "Monster" for o in state.objects)
         return obs
@@ -393,6 +400,7 @@ class ShapedDoomEnv(DoomEnv):
         self._visit(st)
         self._enemy_in_view = self._sees_enemy(obs)
         self._has_ammo = obs["vitals"][SELECTED_AMMO] > 0
+        self._facing = facing(obs["switches"])
         self.episode_terms = {}
         self.episode_steps = 0
         self._phi = self._potential(st, obs["vitals"])
@@ -457,6 +465,7 @@ class ShapedDoomEnv(DoomEnv):
         return new_sector, cell_reward
 
     def step(self, action):
+        at_exit = self._switches.press(bool(np.asarray(action)[7]))
         obs, _, terminated, truncated, info = super().step(action)
         self.episode_steps += 1
         cfg = self.reward_cfg
@@ -544,9 +553,14 @@ class ShapedDoomEnv(DoomEnv):
             if phi is not None and self._hint_phi is not None:
                 terms["exit_hint"] = float(np.clip(cfg["exit_hint"] * (phi - self._hint_phi) / CELL, -1.0, 1.0))
             self._hint_phi = phi
+        if not st["finished"]:
+            now = facing(obs["switches"])
+            terms["switch_face"] = cfg["switch_face"] * (now - self._facing)
+            self._facing = now
         left = max(0.0, 1.0 - st["tic"] / max(1, st["episode_ticks"]))
         if info["exit_reached"]:
             terms["exit"] = cfg["exit"] + cfg["exit_health_bonus"] * max(0.0, st["health"]) / 100.0 + cfg["exit_time_bonus"] * left
+            terms["switch_press"] = cfg["switch_press"] * at_exit
         if st["dead"]:
             terms["death"] = cfg["death"] + cfg["death_early"] * left
 

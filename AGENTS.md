@@ -21,7 +21,7 @@ assist, scripted behaviour and the game's true state are all allowed. `docs/` an
   settings, and must choose the same actions (`training/tests/test_parity.py`). Change both sides together.
 - New network inputs are residual branches with a zero-initialised output layer, named with a prefix that
   `ppo.py --init` accepts as missing (`NEW_BRANCH_PREFIXES`: `slot_`, `crumb_`, `map_`, `weapon.`, `space_`, `clock_`,
-  `entv_`, `kind_`), and switched on by a config key read in `DoomNet.from_config` and `LandmarkTracker.from_config`.
+  `entv_`, `kind_`, `switch_`), and switched on by a config key read in `DoomNet.from_config` and `LandmarkTracker.from_config`.
 - `submission/weights/config.json` decides which branches the agent builds; weights load with `strict=True`.
 - Weights are stored with Git LFS (`git lfs ls-files` must list `submission/weights/model.pt`).
 - `runs/` is not committed. Snapshots, logs, test results and videos live there.
@@ -83,6 +83,8 @@ applies). `runs/NAME/tier_weights.json` changes the tier mix while it runs (igno
   game (`validate.py`) the tracker falls back to dead reckoning without a warning.
 - `--enemy-kind` (config `enemy_kind`) reads `obs["enemy_name"]` the same way: in a plain `make_env` game the input is all
   zeros, without a warning.
+- `--switches` (config `switches`) reads `obs["switches"]` the same way (`training/doomai/envs/switches.py`): without `ShapedDoomEnv` the input is
+  all zeros and a switch is only a wall. Judge it by `switch_exit_rate` against `pad_exit_rate` in `diag.jsonl`.
 - No practice level may require killing enemies to finish it (the user's rule, 2027-01-01): the arenas and fight-to-exit
   gauntlets that did (tiers 16 and 17 in the logs of 2026-12-22-gru-arenas and 2027-01-01-gru-arenas-kill-to-exit) were removed. Leave their flags out when copying
   those runs' `args.json`. Real maps with doors that open only when monsters die are kept out of practice

@@ -178,6 +178,8 @@ def observe(obs: dict, tracker: LandmarkTracker, action) -> dict[str, np.ndarray
         out["ent_vel"] = entity_velocity(obs)
     if tracker.enemy_kind:
         out["enemy_kind"] = enemy_kind(obs)
+    if tracker.switches:
+        out["switches"] = switches(obs)
     return out
 
 
@@ -188,6 +190,17 @@ def enemy_kind(obs: dict) -> np.ndarray:
     if names is None:
         return np.zeros(MAX_ENTITIES, np.int64)
     return np.array([_KIND_ID.get(name, 0) for name in names], np.int64)
+
+
+# The switches in line of sight (config switches): present, distance (x1024 units), sine and cosine of the turn to it, USE would work it
+# now, it ends the level, it was pressed before. ShapedDoomEnv adds them (doomai.envs.switches).
+NUM_SWITCHES, SWITCH_FEATURES = 4, 7
+
+
+def switches(obs: dict) -> np.ndarray:
+    """(NUM_SWITCHES, SWITCH_FEATURES); all 0 in a plain game, where a switch is just a wall."""
+    seen = obs.get("switches")
+    return np.zeros((NUM_SWITCHES, SWITCH_FEATURES), np.float32) if seen is None else np.asarray(seen, np.float32)
 
 
 ENT_VEL_SCALE = 16.0  # units per tic; fireballs fly at 10-20, a rocket at 20, so the clipped features saturate

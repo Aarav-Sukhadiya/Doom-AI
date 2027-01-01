@@ -39,6 +39,7 @@ from doomobs import (  # noqa: F401
     NUM_VITALS,
     USE_COOLDOWN,
     SPACE_FEATURES,
+    SWITCH_FEATURES,
     USE_HEAD,
     VITAL_SCALE,
     WEAPON_HEAD,
@@ -93,11 +94,11 @@ class DoomNet(nn.Module):
                    weapon=bool(config.get("weapon", False)), space=bool(config.get("space", False)),
                    coarse_map=bool(config.get("coarse_map", False)), memo=bool(config.get("memo", False)),
                    clock=bool(config.get("clock", False)), ent_vel=bool(config.get("ent_vel", False)),
-                   enemy_kind=bool(config.get("enemy_kind", False)), rnn=str(config.get("rnn", "gru")))
+                   enemy_kind=bool(config.get("enemy_kind", False)), switches=bool(config.get("switches", False)), rnn=str(config.get("rnn", "gru")))
 
     def __init__(self, hidden: int = 256, slots: bool = False, crumbs: bool = False, mapping: bool = False, weapon: bool = False, space: bool = False,
                  coarse_map: bool = False, memo: bool = False, clock: bool = False, ent_vel: bool = False,
-                 enemy_kind: bool = False, rnn: str = "gru"):
+                 enemy_kind: bool = False, switches: bool = False, rnn: str = "gru"):
         super().__init__()
         if rnn not in ("gru", "lstm"):
             raise ValueError(f"unknown rnn {rnn!r}")
@@ -107,6 +108,7 @@ class DoomNet(nn.Module):
         self.use_clock = clock
         self.use_ent_vel = ent_vel
         self.use_enemy_kind = enemy_kind
+        self.use_switches = switches
         self.use_weapon = weapon
         self.use_space = space
         self.hidden = hidden
@@ -182,6 +184,9 @@ class DoomNet(nn.Module):
             self.kind_k = nn.Linear(64, 64)
             self.kind_v = nn.Linear(64, 64)
             self.kind_out = _zero_linear(64, hidden)
+        if switches:
+            self.switch_mlp = nn.Sequential(nn.Linear(SWITCH_FEATURES, 64), nn.ReLU(), nn.Linear(64, 64), nn.ReLU())
+            self.switch_out = _zero_linear(64, hidden)
         if rnn == "lstm":
             # The recurrent state is one tensor (B, 2H): the LSTM's output h, then its cell c.
             self.lstm = nn.LSTMCell(hidden, hidden)
@@ -247,6 +252,10 @@ class DoomNet(nn.Module):
             z = z + self.entv_out(torch.cat([ev_mean, ev_max], -1))
         if self.use_enemy_kind:
             z = z + self.read_enemies(x["ent_feat"], x["enemy_kind"], z)
+        if self.use_switches:
+            sw = x["switches"]
+            there = sw[..., :1]  # ReLU features are never negative, so a row of zeros is no switch, and no switch at all adds nothing
+            z = z + self.switch_out((self.switch_mlp(sw) * there).amax(1)) * there.amax(1)
         if self.use_slots:
             z = z + self.read_slots(x["slots"], z)
         if self.use_memo:

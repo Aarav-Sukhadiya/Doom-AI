@@ -54,6 +54,10 @@ With `enemy_kind` on (`--enemy-kind`) the network also gets the exact kind of ea
 (added by `ShapedDoomEnv`; in a plain `make_env` game the input is all zeros). The official input only says melee, hitscan or
 projectile, and a trained network could not tell a chaingunner from a zombieman or a lost soul from a demon.
 
+With `switches` on (`--switches`) it also gets up to four switches in line of sight, whichever way the player faces, from
+`obs["switches"]`: distance, direction, whether USE would work it now, whether it ends the level and whether it was pressed before. The rays call
+a switch a wall. They are read from the map file (`training/doomai/envs/switches.py`), exits first, then the nearest.
+
 - **Landmarks** (`LandmarkTracker`): 8 typed slots (start, key, locked door, door, health, ammo, weapon, armour).
   When rays or objects show one, its position is stored in the start frame; every decision each slot is reported
   relative to the agent (valid, forward and left offset, distance, bearing, age). Objects are kept up to 4096 units
@@ -81,7 +85,7 @@ on objects pooled by mean and max (128 out), an MLP on vitals and previous actio
 can be added to a trained agent without changing its behaviour at first: breadcrumbs (`crumb_*`), room around me
 (`space_*`), level map (`map_*`, small CNN), coarse map (`map_coarse_*`), landmarks (`slot_*`, attention with the
 trunk as query), remembered keys and doors (`slot_memo_*`, their own attention), clock (`clock_*`), unclipped
-entity velocities (`entv_*`) and exact enemy kinds (`kind_*`, attention over the visible enemies). `DoomNet.from_config` and `LandmarkTracker.from_config` build both from the same
+entity velocities (`entv_*`), exact enemy kinds (`kind_*`, attention over the visible enemies) and switches in sight (`switch_*`). `DoomNet.from_config` and `LandmarkTracker.from_config` build both from the same
 config, so the trainer and the agent cannot disagree about which inputs exist. A GRU
 (256) carries memory between decisions; with config key `rnn: "lstm"` (trainer flag `--lstm`, fresh runs only) an
 LSTM (256, forget-gate bias 1) does instead, and the carried state is its h and c side by side (512). Heads: one linear layer for the five original action heads, a separate

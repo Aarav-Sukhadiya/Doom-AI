@@ -41,7 +41,7 @@ from doomai.critic import PREFIX, TruthCriticNet, critic_part, playing_part  # n
 from doomai.worker import FREEDOOM_TIER, NEAR_TIER, PACK_TIER, POOL_TIER_BASE, REAL_KINDS, SCATTER_TIER, TERRAIN_TIER, TIER_COUNT, worker_main  # noqa: E402
 
 # Parameter-name prefixes of input branches that --init may add to an older checkpoint (zero-initialised).
-NEW_BRANCH_PREFIXES = ("slot_", "crumb_", "map_", "weapon.", "space_", "clock_", "entv_", "kind_", "critic_")
+NEW_BRANCH_PREFIXES = ("slot_", "crumb_", "map_", "weapon.", "space_", "clock_", "entv_", "kind_", "switch_", "critic_")
 
 # Stats tags: generated tiers 1-7, Freedoom 8, community packs 9, real maps started near the exit 10, and the
 # curated pool 11-14 (POOL_TIER_BASE + the official category, 1-4, each pool map was labelled with) and
@@ -86,7 +86,7 @@ def status_part(t: int, hist, difficulty, combat) -> str:
 def reward_options(args) -> dict:
     """The reward terms the flags change (doomai.envs.shaped.REWARD); the penalties are given as positive numbers."""
     out = {"subgoal": args.subgoal, "exit_hint": args.exit_hint}
-    extra = {"shot_hit": args.shot_hit, "shot_miss": -args.shot_miss, "turn_flip": -args.turn_flip}
+    extra = {"shot_hit": args.shot_hit, "shot_miss": -args.shot_miss, "turn_flip": -args.turn_flip, "switch_face": args.switch_reward, "switch_press": args.switch_reward}
     if args.hint_switches:
         out["hint_switches"] = 1.0
     return {**out, **{k: v for k, v in extra.items() if v}}
@@ -299,7 +299,7 @@ def branch_scale(net, xt: dict, prev) -> dict:
     """Mean size of what each input branch adds to the trunk, on one minibatch: a memory whose
     output stays near zero next to the trunk is not being used."""
     sizes, hooks = {}, []
-    for name in ("trunk", "crumb_out", "space_out", "map_out", "slot_out", "map_coarse_out", "slot_memo_out", "clock_out", "entv_out", "kind_out"):
+    for name in ("trunk", "crumb_out", "space_out", "map_out", "slot_out", "map_coarse_out", "slot_memo_out", "clock_out", "entv_out", "kind_out", "switch_out"):
         mod = getattr(net, name, None)
         if mod is not None:
             hooks.append(mod.register_forward_hook(lambda m, i, o, n=name: sizes.__setitem__(n, o.detach().abs().mean())))
@@ -559,6 +559,7 @@ def main(argv=None) -> None:
     p.add_argument("--ent-vel", action="store_true", help="entity input with unclipped velocities (fast projectiles)")
     p.add_argument("--true-pose", action="store_true", help="position memories use the game's true position instead of dead reckoning (not allowed in the competition)")
     p.add_argument("--enemy-kind", action="store_true", help="input with the exact kind of each visible enemy, from the game's true state (the normal input only says melee, hitscan or projectile)")
+    p.add_argument("--switches", action="store_true", help="input with the switches in line of sight, from the map file: where they are, whether USE would work them now, whether they end the level (the normal input shows a switch as a wall)")
     p.add_argument("--entity-range", type=float, default=4.0, help="landmark distance cap for entities, in 1024-unit steps (1.0 before main10)")
     p.add_argument("--eval-every", type=int, default=200, help="score a snapshot on validation levels every N updates in the background (0 = off)")
     p.add_argument("--eval-procs", type=int, default=3)
@@ -583,6 +584,7 @@ def main(argv=None) -> None:
     p.add_argument("--shot-hit", type=float, default=0.0, help="reward for a decision whose shots hurt an enemy (try 0.05; damage dealt already pays about as much)")
     p.add_argument("--shot-miss", type=float, default=0.0, help="penalty for a decision whose shots hurt nothing, as a positive number (try 0.02)")
     p.add_argument("--turn-flip", type=float, default=0.0, help="penalty for turning straight back the other way, as a positive number (try 0.02)")
+    p.add_argument("--switch-reward", type=float, default=0.0, help="reward for walking up to the exit switch and facing it, taken back on turning away, and the same again for pressing it (try 1.0)")
     p.add_argument("--priv-critic", action="store_true", help="the value estimate also sees the true state (way to the next goal, enemies left, time used); training only, the policy never sees it and it is not saved with the playing weights (needs --subgoal)")
     p.add_argument("--near-exit", type=float, default=0.0, help="share of real-map practice games started near the exit (needs --exit-hint; logged as tier 10)")
     p.add_argument("--real-ramp", action="store_true", help="real maps start without monsters, and starts near the exit really near it; one level per kind (whole maps, pool, near the exit) brings back the monsters and moves those starts away, by --combat-step past --real-raise-at exits over --combat-games games (needs --ramp and --exit-hint)")
@@ -604,8 +606,8 @@ def main(argv=None) -> None:
     args = p.parse_args(argv)
     if args.rollout % args.chunk:
         p.error(f"--rollout ({args.rollout}) must be a multiple of --chunk ({args.chunk})")
-    if min(args.shot_hit, args.shot_miss, args.turn_flip) < 0:
-        p.error("--shot-hit, --shot-miss and --turn-flip take positive numbers")
+    if min(args.shot_hit, args.shot_miss, args.turn_flip, args.switch_reward) < 0:
+        p.error("--shot-hit, --shot-miss, --turn-flip and --switch-reward take positive numbers")
     if not 0 <= args.scatter_share < 1:
         p.error("--scatter-share must be at least 0 and below 1: the other games are what raises each tier's difficulty")
     if not 0 <= args.terrain_share < 1:
@@ -635,7 +637,7 @@ def main(argv=None) -> None:
     config = {"slots": args.slots, "hidden": 256, "fire_mask": args.fire_mask, "entity_range": args.entity_range, "crumbs": args.crumbs, "map": args.map,
               "weapon": args.weapon, "space": args.space, "use_release": args.use_release, "aim_mask": args.aim_mask,
               "coarse_map": args.coarse_map, "memo": args.memo, "clock": args.clock, "ent_vel": args.ent_vel,
-              "true_pose": args.true_pose, "enemy_kind": args.enemy_kind, "weapon_mask": args.weapon_mask, "rnn": "lstm" if args.lstm else "gru"}
+              "true_pose": args.true_pose, "enemy_kind": args.enemy_kind, "switches": args.switches, "weapon_mask": args.weapon_mask, "rnn": "lstm" if args.lstm else "gru"}
     net = (TruthCriticNet if args.priv_critic else DoomNet).from_config(config).to(device)
     if device.type == "cuda":
         # Channels-last convolutions: cuDNN's tensor-core kernels use this layout, so it stops converting the

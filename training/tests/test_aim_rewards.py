@@ -88,7 +88,7 @@ def test_everything_is_free_unless_asked_for(tmp_path):
 def test_trainer_flags_become_rewards_and_penalties():
     from doomai.ppo import reward_options
 
-    off = argparse.Namespace(subgoal=0.05, exit_hint=0.0, shot_hit=0.0, shot_miss=0.0, turn_flip=0.0, hint_switches=False)
+    off = argparse.Namespace(subgoal=0.05, exit_hint=0.0, shot_hit=0.0, shot_miss=0.0, turn_flip=0.0, switch_reward=0.0, hint_switches=False)
     assert reward_options(off) == {"subgoal": 0.05, "exit_hint": 0.0}
     on = argparse.Namespace(**{**vars(off), "shot_hit": 0.05, "shot_miss": 0.02, "turn_flip": 0.02})
     assert reward_options(on) == {"subgoal": 0.05, "exit_hint": 0.0, "shot_hit": 0.05, "shot_miss": -0.02, "turn_flip": -0.02}
