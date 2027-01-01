@@ -4,586 +4,489 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Doom-AI training</title>
+<link rel="icon" href="data:,">
 <style>
-.viz-root {
-  color-scheme: light;
-  --surface-0: #f4f4f2; --surface-1: #ffffff; --border: #e2e2de;
-  --text-primary: #191919; --text-secondary: #666666; --grid: #ececea; --axis: #c2c2c2;
-  --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600; --s5: #ee7fac; --s6: #008a17; --s7: #6a4ce2; --s8: #8a5a44; --s9: #6b7a8f; --s10: #0fa3b8;
-  --band: rgba(0, 138, 23, 0.10); --good: #0aac23; --warn: #fbb315; --bad: #dc3c3d;
-  --ok-text: #006c10; --low-text: #8a5a00; --bad-text: #b3261e;
+/* One table of every kind of level; the selected row opens beside it. Blue, orange and grey mean exit, died and out of time; for points, blue is gained and orange lost. */
+:root {
+  color-scheme: light dark;
+  --bg: #f2f4f3; --panel: #ffffff; --sel: #e9f1fb; --ink: #1b1f23; --ink-2: #596068; --rule: #e0e3e2; --axis: #b9bfc3; --plot: #596068;
+  --exit: #257de0; --died: #f47230; --time: #b4bac0; --focus: #0f4a96; --err: #b3261e;
+  --sans: "Adwaita Sans", Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --r: 8px;
 }
 @media (prefers-color-scheme: dark) {
-  :root:where(:not([data-theme="light"])) .viz-root {
-    color-scheme: dark;
-    --surface-0: #111111; --surface-1: #191919; --border: #2c2c2c;
-    --text-primary: #efefef; --text-secondary: #9c9c9c; --grid: #262626; --axis: #474747;
-    --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05; --s5: #e24d8b; --s6: #0aac23; --s7: #9887ef; --s8: #c08a6e; --s9: #9aa6b8; --s10: #2cc4d6;
-    --band: rgba(10, 172, 35, 0.14); --good: #0aac23; --warn: #fbb315; --bad: #dc3c3d;
-    --ok-text: #53c556; --low-text: #fbb315; --bad-text: #eb6263;
-  }
-}
-:root[data-theme="dark"] .viz-root {
-  color-scheme: dark;
-  --surface-0: #111111; --surface-1: #191919; --border: #2c2c2c;
-  --text-primary: #efefef; --text-secondary: #9c9c9c; --grid: #262626; --axis: #474747;
-  --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05; --s5: #e24d8b; --s6: #0aac23; --s7: #9887ef; --s8: #c08a6e; --s9: #9aa6b8; --s10: #2cc4d6;
-  --band: rgba(10, 172, 35, 0.14); --good: #0aac23; --warn: #fbb315; --bad: #dc3c3d;
-  --ok-text: #53c556; --low-text: #fbb315; --bad-text: #eb6263;
+  :root { --bg: #121416; --panel: #1a1d20; --sel: #1f2d3e; --ink: #eceeef; --ink-2: #a0a7ae; --rule: #2b2f33; --axis: #4c5359; --plot: #a0a7ae;
+    --exit: #338ced; --died: #e76624; --time: #646c74; --focus: #9dc8f7; --err: #eb6263; }
 }
 * { box-sizing: border-box; }
-body { margin: 0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; background: #f4f4f2; }
-@media (prefers-color-scheme: dark) { body { background: #111111; } }
-.viz-root { background: var(--surface-0); color: var(--text-primary); min-height: 100vh; padding: 24px; max-width: 1500px; margin: 0 auto; }
-header { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
-h1 { font-size: 20px; margin: 0; font-weight: 600; }
-h2 { font-size: 14px; margin: 0 0 2px; font-weight: 600; }
-.sub { color: var(--text-secondary); font-size: 12.5px; }
-.tabs { margin-bottom: 10px; }
-.filters { display: flex; flex-wrap: wrap; gap: 18px; align-items: center; margin-bottom: 16px; font-size: 12.5px; color: var(--text-secondary); }
-.seg { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; margin-left: 6px; background: var(--surface-1); }
-.seg button { font: inherit; color: var(--text-primary); background: none; border: 0; padding: 4px 10px; cursor: pointer; }
-.seg button + button { border-left: 1px solid var(--border); }
-.seg button[aria-pressed="true"] { font-weight: 600; background: var(--grid); }
-.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-bottom: 8px; }
-.tile, .card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; min-width: 0; }
-.tile .v { font-size: 26px; font-weight: 600; margin-top: 2px; }
-.tile .k { color: var(--text-secondary); font-size: 12.5px; }
-.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(480px, 100%), 1fr)); gap: 16px; margin-bottom: 16px; }
-.grid4 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(250px, 100%), 1fr)); gap: 16px; margin-bottom: 16px; }
-.legend { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 6px 0 4px; font-size: 12.5px; color: var(--text-secondary); }
-.legend svg { display: inline-block; width: 16px; height: 8px; vertical-align: middle; margin-right: 5px; overflow: visible; }
-.legend i.sq { display: inline-block; width: 10px; height: 10px; border-radius: 2px; vertical-align: middle; margin-right: 5px; }
-.chart { position: relative; }
-svg { display: block; width: 100%; height: auto; overflow: visible; }
-.tip { position: absolute; pointer-events: none; background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px;
-  padding: 7px 10px; font-size: 12px; box-shadow: 0 4px 14px rgba(0,0,0,.18); white-space: nowrap; display: none; z-index: 2; }
-.tip .row { display: flex; gap: 12px; justify-content: space-between; font-variant-numeric: tabular-nums; }
-.tip .row span:first-child { color: var(--text-secondary); }
-.tip .row b { font-weight: 600; }
-.tip i { display: inline-block; width: 10px; height: 2px; border-radius: 1px; margin-right: 6px; vertical-align: middle; }
-.n { color: var(--text-secondary); font-weight: 400; }
-table { width: 100%; border-collapse: collapse; font-size: 12.5px; font-variant-numeric: tabular-nums; }
-th, td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--border); }
-th { color: var(--text-secondary); font-weight: 500; }
-td.num, th.num { text-align: right; }
-.status { font-weight: 600; }
-.ok { color: var(--ok-text); } .low { color: var(--low-text); } .high { color: var(--bad-text); }
-.note { color: var(--text-secondary); font-size: 12.5px; margin-top: 6px; }
-.section { font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--text-secondary); margin: 22px 0 10px; }
-.bars { display: grid; gap: 7px; margin-top: 10px; }
-.bar-row { display: grid; grid-template-columns: 150px 1fr 240px; align-items: center; gap: 10px; font-size: 12.5px; }
-.bar-row.sub-row span:first-child { padding-left: 14px; color: var(--text-secondary); }
-.bar-track { display: flex; height: 14px; border-radius: 4px; overflow: hidden; background: var(--grid); gap: 2px; }
-.bar-track span { display: block; height: 100%; }
-.bar-val { color: var(--text-secondary); font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
-.gap { height: 4px; }
-.terms { display: grid; grid-template-columns: 150px 1fr 150px; gap: 4px 10px; align-items: center; font-size: 12.5px; margin-top: 10px; }
-.terms .vals { color: var(--text-secondary); font-variant-numeric: tabular-nums; text-align: right; }
-.terms .track { position: relative; height: 18px; }
-.terms .zero { position: absolute; left: 50%; top: -2px; bottom: -2px; width: 1px; background: var(--axis); }
-.terms .b { position: absolute; height: 6px; }
-.cells { display: grid; gap: 3px; font-size: 12px; overflow-x: auto; }
-.cell { border-radius: 4px; padding: 3px 0; text-align: center; color: #fff; font-weight: 600; font-variant-numeric: tabular-nums; cursor: default; }
-.cell.Exit { background: var(--good); color: #0b0b0b; } .cell.Died { background: var(--bad); } .cell.Out { background: var(--warn); color: #0b0b0b; }
-.maplabel { color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.mini .v { font-size: 22px; font-weight: 600; }
-@media (max-width: 640px) {
-  .viz-root { padding: 16px; }
-  .bar-row { grid-template-columns: 100px 1fr; } .bar-row .bar-val { grid-column: 1 / -1; text-align: left; }
-  .terms { grid-template-columns: 110px 1fr; } .terms .vals { grid-column: 1 / -1; text-align: left; }
+html, body { overflow-x: clip; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.45 var(--sans); font-variant-numeric: tabular-nums; }
+.page { max-width: 1720px; margin: 0 auto; padding: 20px 24px 40px; }
+h1, h2, h3, p { margin: 0; }
+h1 { font-size: 20px; font-weight: 650; }
+header { font-variant-numeric: normal; }
+h2 { font-size: 17px; font-weight: 650; }
+h3 { font-size: 14px; font-weight: 600; margin-bottom: 6px; }
+.soft { color: var(--ink-2); }
+button, select { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+header { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 20px; margin-bottom: 14px; }
+header label { display: inline-flex; align-items: center; gap: 8px; color: var(--ink-2); min-width: 0; }
+select { height: 34px; max-width: min(340px, 62vw); padding: 0 8px; background: var(--panel); color: var(--ink); border: 1px solid var(--axis); border-radius: 6px; }
+#status { margin-left: auto; }
+#error { color: var(--err); margin-bottom: 12px; }
+
+.figures { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); background: var(--panel); border: 1px solid var(--rule); border-radius: var(--r); margin-bottom: 16px; }
+.figures > div { padding: 12px 16px; border-left: 1px solid var(--rule); }
+.figures > div:first-child { border-left: 0; }
+.figures dt { color: var(--ink-2); font-size: 13px; }
+.figures dd { margin: 0; }
+.figures .v { font-size: 26px; font-weight: 650; line-height: 1.25; }
+.figures .n { color: var(--ink-2); font-size: 13px; }
+dl { margin: 0; }
+
+.work { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); grid-template-areas: "levels detail" "learner detail"; grid-template-rows: auto 1fr; gap: 16px; align-items: start; }
+.box { background: var(--panel); border: 1px solid var(--rule); border-radius: var(--r); padding: 14px 16px 16px; min-width: 0; }
+#levels { grid-area: levels; padding: 0 0 4px; container-type: inline-size; } #detail { grid-area: detail; } #learner { grid-area: learner; }
+.key { display: flex; flex-wrap: wrap; gap: 4px 16px; color: var(--ink-2); font-size: 13px; }
+.key i { display: inline-block; width: 12px; height: 10px; border-radius: 2px; margin-right: 6px; }
+.key i.line { height: 0; border-top: 2px dashed var(--plot); border-radius: 0; vertical-align: middle; width: 16px; }
+.key i.ring { width: 9px; height: 9px; border: 2px solid var(--exit); border-radius: 50%; }
+
+#levels .top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 20px; padding: 14px 16px 8px; }
+table { width: 100%; border-collapse: collapse; }
+th { text-align: right; font-weight: 400; font-size: 13px; color: var(--ink-2); padding: 4px 7px; white-space: nowrap; vertical-align: bottom; }
+td { text-align: right; padding: 0 7px; height: 35px; border-top: 1px solid var(--rule); white-space: nowrap; }
+th:first-child, td:first-child { text-align: left; padding-left: 16px; }
+th:last-child, td:last-child { padding-right: 16px; }
+th.l, td.l { text-align: left; }
+#rows tr { cursor: pointer; }
+#rows tr:hover td { background: color-mix(in srgb, var(--sel) 50%, transparent); }
+#rows button:active { color: var(--focus); }
+#rows tr.on td { background: var(--sel); }
+#rows tr.on td:first-child { box-shadow: inset 3px 0 0 var(--exit); }
+#rows tr.group { cursor: default; } #rows tr.group td { background: var(--bg); height: 30px; color: var(--ink-2); font-size: 13px; }
+#rows tr.group td:first-child { color: var(--ink); font-weight: 600; font-size: 14px; }
+#rows button { background: none; border: 0; padding: 6px 0; cursor: pointer; text-align: left; }
+#rows button small, .split small { color: var(--ink-2); font-size: 13px; margin-left: 6px; }
+#rows .x { font-weight: 650; font-size: 15px; }
+.spark { width: 100%; min-width: 80px; height: 26px; }
+.ends { display: flex; gap: 2px; height: 12px; min-width: 80px; }
+.ends span { display: block; min-width: 1px; } .ends span:first-child { border-radius: 3px 0 0 3px; } .ends span:last-child { border-radius: 0 3px 3px 0; } .ends span:only-child { border-radius: 3px; }
+.meter { display: inline-flex; align-items: center; gap: 8px; }
+.meter i { display: block; width: 44px; height: 5px; border-radius: 3px; background: linear-gradient(to right, var(--plot) var(--p), var(--rule) var(--p)); }
+
+#detail section { margin-top: 20px; }
+#detail section:first-of-type { margin-top: 12px; }
+.pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 0 24px; }
+.split { display: grid; grid-template-columns: minmax(90px, auto) minmax(0, 1fr) auto auto auto; gap: 7px 14px; align-items: center; text-align: right; }
+.split > :nth-child(5n+1) { text-align: left; }
+.facts { display: grid; grid-template-columns: minmax(0, 1fr) 60px auto; gap: 5px 10px; align-items: center; }
+.facts > :nth-child(3n) { text-align: right; }
+.facts .spark { min-width: 0; height: 20px; }
+.terms { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 5px 12px; align-items: center; }
+.terms > :nth-child(3n) { text-align: right; }
+.terms .bar { position: relative; height: 10px; }
+.terms .bar::before { content: ""; position: absolute; left: var(--zero); top: -9px; bottom: -9px; border-left: 1px solid var(--axis); }
+.terms .bar i { position: absolute; top: 0; height: 100%; background: var(--plot); }
+.grid-val td, .grid-val th { text-align: right; } .grid-val td { height: 28px; } .grid-val th:first-child, .grid-val td:first-child { text-align: left; padding-left: 0; }
+.scroll { overflow-x: auto; }
+
+.wide-box { margin-top: 16px; }
+.rules { columns: 3; column-gap: 32px; margin-top: 12px; }
+.rules section { break-inside: avoid; margin-bottom: 16px; }
+.rules dl { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 16px; }
+.rules dt small { display: block; color: var(--ink-2); font-size: 13px; }
+.rules dd { margin: 0; text-align: right; font-weight: 600; }
+.rules dd small { display: block; color: var(--ink-2); font-size: 13px; font-weight: 400; }
+.points { margin-top: 8px; }
+.points td { height: 28px; } .points th, .points td { padding: 0 6px; } .points th { padding-bottom: 6px; }
+.points th:first-child, .points td:first-child { padding-left: 0; }
+.points tr.sum td { background: var(--bg); font-weight: 600; } .points tr.sum td:first-child { padding-left: 8px; }
+.points .pool { width: 15%; min-width: 130px; }
+.both { display: grid; grid-template-columns: minmax(0, 1fr) 44px; gap: 8px; align-items: center; }
+.both div { position: relative; height: 10px; }
+.both div::before { content: ""; position: absolute; left: var(--zero); top: -9px; bottom: -9px; border-left: 1px solid var(--axis); }
+.both i { position: absolute; top: 0; height: 100%; }
+
+.learn { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 18px 24px; margin-top: 10px; }
+.learn .wide { grid-column: span 2; }
+.learn .v { font-size: 18px; font-weight: 650; }
+.learn p { font-size: 13px; }
+.mini { height: 64px; margin: 4px 0; }
+svg { display: block; width: 100%; height: 100%; overflow: visible; }
+svg text { fill: var(--ink-2); font-size: 12px; }
+#tip { position: fixed; z-index: 5; pointer-events: none; background: var(--ink); color: var(--bg); border-radius: 6px; padding: 6px 10px; font-size: 13px; max-width: 280px; }
+#tip div { display: flex; justify-content: space-between; gap: 16px; }
+#tip b { font-weight: 600; }
+.empty { padding: 28px 16px; color: var(--ink-2); }
+
+/* Short of room, the table drops what the bars already show. */
+@container (max-width: 920px) { .cmp .more { display: none; } .cmp .spark, .cmp .ends { min-width: 60px; } .cmp :is(th, td):not(:first-child) { padding-inline: 5px; } .cmp :is(th, td).val { padding-right: 16px; } }
+@container (max-width: 790px) { .more { display: none; } .val { padding-right: 16px; } }
+@media (max-width: 1240px) {
+  .rules { columns: 2; }
+  .work { grid-template-columns: minmax(0, 1fr); grid-template-areas: "levels" "detail" "learner"; }
+}
+@media (max-width: 760px) {
+  .page { padding: 14px 12px 32px; }
+  #status { margin-left: 0; }
+  .figures { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .figures > div:nth-child(odd) { border-left: 0; } .figures > div:nth-child(n+3) { border-top: 1px solid var(--rule); }
+  .opt { display: none; } #rows button small { display: none; }
+  .pair { grid-template-columns: minmax(0, 1fr); gap: 20px; } .learn { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .split { gap: 7px 8px; }
+  .rules { columns: 1; }
 }
 </style>
 </head>
 <body>
-<div class="viz-root">
+<div class="page">
   <header>
-    <div><h1 id="title">Doom-AI training</h1><div class="sub" id="subtitle">loading</div></div>
-    <div class="sub" id="updated"></div>
+    <h1>Doom-AI training</h1>
+    <label>Run <select id="run"></select></label>
+    <label>Compare with <select id="ref"></select></label>
+    <span id="status" class="soft" role="status">Loading</span>
   </header>
-  <div class="filters tabs"><span>View<span class="seg" id="f-view"></span></span></div>
-  <div id="view-diff" hidden>
-    <div class="sub" id="diff-sub" style="margin-bottom:12px"></div>
-    <div class="tiles" id="diff-tiles"></div>
-    <div class="section">Generated levels: this run minus the reference, at the same update</div>
-    <div class="grid2">
-      <div class="card"><h2>Exit rate difference</h2><div class="sub">Above 0: this run exits more often</div>
-        <div class="legend" id="lg-diff-exit"></div><div class="chart" id="c-diff-exit"></div></div>
-      <div class="card"><h2>Death rate difference</h2><div class="sub">Above 0: this run dies more often</div>
-        <div class="legend" id="lg-diff-dead"></div><div class="chart" id="c-diff-dead"></div></div>
+  <div id="error" role="alert" hidden></div>
+  <dl class="figures" id="figures"></dl>
+  <main class="work">
+    <div class="box" id="levels">
+      <div class="top"><h2>Every kind of level</h2>
+        <div class="key"><span><i style="background:var(--exit)"></i>Exit</span><span><i style="background:var(--died)"></i>Died</span><span><i style="background:var(--time)"></i>Out of time</span><span id="refkey" hidden><i class="line"></i><span></span></span></div></div>
+      <div class="scroll"><table><thead id="head"></thead><tbody id="rows"><tr><td class="empty">Loading the run</td></tr></tbody></table></div>
     </div>
-    <div class="grid2">
-      <div class="card"><h2>Out-of-time rate difference</h2><div class="sub">Above 0: this run runs out of time more often</div>
-        <div class="legend" id="lg-diff-to"></div><div class="chart" id="c-diff-to"></div></div>
-      <div class="card"><h2>Layout size difference</h2><div class="sub">Curriculum level (0-1). Above 0: this run already plays bigger levels, which lowers its exit rate; read the rates against this</div>
-        <div class="legend" id="lg-diff-level"></div><div class="chart" id="c-diff-level"></div></div>
-    </div>
-  </div>
-  <div id="view-main">
-  <div class="filters">
-    <span>Real-map skill<span class="seg" id="f-skill"></span></span>
-    <span>Updates<span class="seg" id="f-range"></span></span>
-  </div>
-  <div class="tiles" id="tiles"></div>
-
-  <div class="section">1. Can it finish maps? Practice games, last 100 of each kind</div>
-  <div class="grid2">
-    <div class="card"><h2>Generated levels: exit rate</h2><div class="sub">Rolling last 100 games per tier, by update</div>
-      <div class="legend" id="lg-gen-exit"></div><div class="chart" id="c-gen-exit"></div></div>
-    <div class="card"><h2>Generated levels: death rate</h2><div class="sub">Same games; the rest ran out of time</div>
-      <div class="legend" id="lg-gen-dead"></div><div class="chart" id="c-gen-dead"></div></div>
-  </div>
-  <div class="grid2">
-    <div class="card"><h2>Generated levels: layout size</h2><div class="sub" id="gen-level-sub">Curriculum layout level per tier: 0 smallest, 1 full size</div>
-      <div class="legend" id="lg-gen-level"></div><div class="chart" id="c-gen-level"></div></div>
-    <div class="card"><h2>Generated levels: enemy level</h2><div class="sub" id="gen-combat-sub">0 no enemies, 1 the tier's normal enemies</div>
-      <div class="legend" id="lg-gen-combat"></div><div class="chart" id="c-gen-combat"></div></div>
-  </div>
-  <div class="grid2">
-    <div class="card"><h2>Generated levels: weapon upgrades</h2><div class="sub">Of games with a shotgun or chaingun on the floor, share where it picked up a better gun than the one in hand</div>
-      <div class="legend" id="lg-gen-upg"></div><div class="chart" id="c-gen-upg"></div></div>
-    <div class="card"><h2>Generated levels: upgrades per game</h2><div class="sub">All games, including guns dropped by killed enemies</div>
-      <div class="legend" id="lg-gen-upgn"></div><div class="chart" id="c-gen-upgn"></div></div>
-  </div>
-  <div class="grid2">
-    <div class="card"><h2>Real maps: exit rate</h2><div class="sub" id="real-exit-sub">Freedoom and community packs</div>
-      <div class="legend" id="lg-real-exit"></div><div class="chart" id="c-real-exit"></div></div>
-    <div class="card"><h2>Real maps: death rate</h2><div class="sub" id="real-dead-sub">Freedoom and community packs</div>
-      <div class="legend" id="lg-real-dead"></div><div class="chart" id="c-real-dead"></div></div>
-  </div>
-  <div class="card" style="margin-bottom:16px"><h2>How games end now</h2><div class="sub" id="ends-sub">Last 100 games of each kind; real maps also split by skill (skill 3 is what the tests use)</div>
-    <div class="legend" id="lg-ends"></div><div class="bars" id="c-ends"></div></div>
-
-  <div class="section">2. Spec test: quick suite at official skill 3, the stand-in for the official score</div>
-  <div class="grid2">
-    <div class="card"><h2>Spec score per snapshot</h2><div class="sub" id="spec-sub">5 generated levels per tier plus held-out real maps</div>
-      <div class="chart" id="c-spec"></div></div>
-    <div class="card"><h2>Points per tier</h2><div class="sub">Same snapshots; hover for exits and map counts</div>
-      <div class="legend" id="lg-spec-tier"></div><div class="chart" id="c-spec-tier"></div></div>
-  </div>
-  <div class="card" style="margin-bottom:16px"><h2>Held-out real maps, snapshot by snapshot</h2>
-    <div class="sub">Each cell is one game: E exit, D died, T out of time; the number is areas visited. Hover for details.</div>
-    <div class="legend" id="lg-cells"></div><div id="c-cells"></div></div>
-
-  <div class="section">3. Does it stall instead of progressing on real maps?</div>
-  <div class="grid2">
-    <div class="card"><h2>Real maps: out of time</h2><div class="sub" id="real-to-sub">Share of games that hit the tick cap alive</div>
-      <div class="legend" id="lg-real-to"></div><div class="chart" id="c-real-to"></div></div>
-    <div class="card"><h2>Time since last progress when the game ends</h2><div class="sub">Seconds, mean over real-map games (all skills). Solid: any progress; dashed: new ground</div>
-      <div class="legend" id="lg-stall"></div><div class="chart" id="c-stall"></div></div>
-  </div>
-  <div class="grid2">
-    <div class="card"><h2>Move choices</h2><div class="sub">Share of decisions on the move head, all practice games</div>
-      <div class="legend" id="lg-move"></div><div class="chart" id="c-move"></div></div>
-    <div class="card"><h2>Randomness of each action</h2><div class="sub">Entropy as a share of its maximum; near 0% the agent never tries anything else</div>
-      <div class="legend" id="lg-rand"></div><div class="chart" id="c-rand"></div></div>
-  </div>
-
-  <div class="section">4. Where reward comes from on real maps</div>
-  <div class="card" style="margin-bottom:16px"><h2>Reward per game by source</h2><div class="sub" id="terms-sub">Mean over the last 100 games, all skills</div>
-    <div class="legend" id="lg-terms"></div><div id="c-terms"></div></div>
-
-  <div class="section">5. Learner health</div>
-  <div class="grid4" id="health"></div>
-  </div>
+    <div class="box" id="detail" aria-live="off"></div>
+    <div class="box" id="learner"></div>
+  </main>
+  <section class="box wide-box" id="rules"></section>
+  <section class="box wide-box" id="points"></section>
 </div>
+<div id="tip" hidden></div>
 <script>
-const SKILLS = [{k: "all", name: "All skills"}, {k: "3", name: "Skill 3 (official)"}, {k: "12", name: "Skills 1-2"}];
-const RANGES = [{k: "all", name: "Whole run"}, {k: "2000", name: "Last 2000"}];
-// Tier numbers: doomai/tiers.py. Tier 5 keeps old tier 4's colour and tier 7 the old complex tier's.
-const GEN = [{t: "1", name: "Tier 1", short: "T1", c: "--s1"}, {t: "2", name: "Tier 2", short: "T2", c: "--s2"}, {t: "3", name: "Tier 3", short: "T3", c: "--s3"},
-  {t: "4", name: "Tier 4", short: "T4", c: "--s8"}, {t: "5", name: "Tier 5", short: "T5", c: "--s4"}, {t: "6", name: "Tier 6", short: "T6", c: "--s9"},
-  {t: "7", name: "Tier 7", short: "T7", c: "--s5"}];
-const REAL = [{t: "8", name: "Freedoom", short: "Freedoom", c: "--s7"}, {t: "9", name: "Community", short: "Community", c: "--s6"}, {t: "10", name: "Started near exit", short: "Near exit", c: "--s10"}];
-const ENDS = [{k: "exit", name: "Exit", c: "--good"}, {k: "dead", name: "Died", c: "--bad"}, {k: "timeout", name: "Out of time", c: "--warn"}];
-const HEADS = [{k: "move", name: "Move", c: "--s1"}, {k: "strafe", name: "Strafe", c: "--s2"}, {k: "turn", name: "Turn", c: "--s3"},
-  {k: "attack", name: "Fire", c: "--s4"}, {k: "use", name: "Use", c: "--s5"}];
-const TERM_LABEL = {exit: "Exit", exit_hint: "Exit hint", kill: "Kills", damage_dealt: "Damage dealt", new_sector: "New areas", new_cell: "New ground",
-  door: "Doors", key: "Keys", locked_door: "Locked doors", subgoal: "Progress hint", pickup_weapon: "Weapon pickups", pickup_ammo: "Ammo pickups",
-  pickup_health: "Health pickups", pickup_armor: "Armor pickups", dodge: "Dodging", death: "Death", damage_taken: "Damage taken",
-  ammo_used: "Ammo used", living: "Time", futile_use: "Useless USE", cornered: "Cornered", idle_fire: "Idle fire"};
-const DEC_S = 4 / 35;  // one decision is 4 tics
-const VIEWS = [{k: "main", name: "This run"}, {k: "diff", name: "Difference vs reference"}];
-const state = {skill: "all", range: "all", view: "main"};
-try {
-  const saved = JSON.parse(localStorage.getItem("doom-dash") || "{}");
-  if (SKILLS.some(o => o.k === saved.skill)) state.skill = saved.skill;
-  if (RANGES.some(o => o.k === saved.range)) state.range = saved.range;
-  if (VIEWS.some(o => o.k === saved.view)) state.view = saved.view;
-} catch (e) {}
-const askedView = new URLSearchParams(location.search).get("view");  // ?view=diff opens the Difference tab
-if (VIEWS.some(o => o.k === askedView)) state.view = askedView;
-let P = null;
+"use strict";
+// Kinds of level by tier number (doomai/tiers.py). Real maps and generated levels share one table.
+const KINDS = {
+  1: ["Tier 1", "combat", "One fight, then the exit."],
+  2: ["Tier 2", "rooms", "Rooms joined by doors: find the way through."],
+  3: ["Tier 3", "one key", "A keycard has to be found before the exit opens."],
+  4: ["Tier 4", "two keys", "Two keycards, in either order."],
+  5: ["Tier 5", "gauntlet", "Keys, doors and fights together."],
+  6: ["Tier 6", "bigger gauntlet", "Tier 5 with more rooms."],
+  7: ["Tier 7", "complex gauntlet", "The largest and most tangled generated levels."],
+  15: ["Tier 3 extra", "mechanics", "Tier 3 with switches and lifts."],
+  16: ["Arenas", "since removed", "Kill-to-win practice, removed from training."],
+  17: ["Fight to exit", "since removed", "Kill-to-win practice, removed from training."],
+  18: ["Scattered", "open rooms", "Generated levels in the second style, with rooms scattered like a real map. Any tier from 2 to 7, at that tier's size and enemy level."],
+  19: ["Terrain", "stairs, lifts", "Scattered levels with stairs, ledges, lifts and gates."],
+  8: ["Freedoom", "whole maps", "Real maps from Freedoom, played from the start with every monster."],
+  9: ["Community", "whole maps", "Real maps from the community packs, played from the start with every monster."],
+  10: ["Near the exit", "short starts", "Real maps with the player placed close to the exit. Easier than a whole map, so the real-map total leaves it out."],
+  11: ["Pool 1", "fights", "Curated real maps whose challenge is fighting through."],
+  12: ["Pool 2", "rooms", "Curated real maps about finding the way, without keys."],
+  13: ["Pool 3", "one key", "Curated real maps with one key on the route."],
+  14: ["Pool 4", "hardest", "Curated real maps with two keys, or one key and a gauntlet."],
+};
+const GROUPS = [["Generated levels", ["1", "2", "3", "4", "5", "6", "7", "15", "16", "17", "18", "19"]], ["Real maps", ["8", "9", "11", "12", "13", "14", "10"]]];
+const ENDS = [["exit", "Exit", "--exit"], ["dead", "Died", "--died"], ["timeout", "Out of time", "--time"]];
+const SEC = 4 / 35;  // one decision is 4 game tics
+const FACTS = [["sectors", "Areas visited", 1, 1], ["kills", "Kills", 1, 1], ["keys", "Keys found", 2, 1], ["doors_opened", "Doors opened", 1, 1], ["steps", "Length of a game", 0, SEC, " s"],
+  ["since_progress", "Stuck at the end", 0, SEC, " s"], ["end_health", "Health at the end", 0, 1], ["dealt", "Damage dealt", 0, 1], ["taken", "Damage taken", 0, 1],
+  ["better_pickups", "Better guns picked up", 2, 1], ["return", "Total reward", 1, 1]];
+// The reward function (doomai/envs/shaped.py): [term, name, when it pays, extra], in the order both reward sections use.
+const RULES = [
+  ["Finishing the level", [["exit", "Exit", "Reaching the exit", r => `up to +${r.exit_health_bonus} for health, +${r.exit_time_bonus} for speed`],
+    ["subgoal", "Towards the next goal", "Each grid square closer to the next key, door or exit, on generated levels. Moving away costs the same", r => `×${r.subgoal_exit_boost} once only the exit is left`],
+    ["exit_hint", "Towards the exit", "Each 64 units closer to the exit, on real maps. Moving away costs the same", r => ok(r.pool_exit_hint) ? `${signed(r.pool_exit_hint)} on pool maps` : ""],
+    ["key", "Keys", "Each new keycard"], ["locked_door", "Locked doors", "Each locked door opened"], ["door", "Doors", "Each ordinary door opened"]]],
+  ["Exploring", [["new_sector", "New areas", "Each area entered for the first time"], ["new_cell", "New ground", "Each new 64-unit square; pays a little less every time", r => `×${r.new_cell_exit_boost} once only the exit is left`]]],
+  ["Fighting", [["kill", "Kills", "Each enemy killed"], ["damage_dealt", "Damage dealt", "Each health point taken off an enemy"], ["dodge", "Dodging", "Each decision spent sidestepping an incoming shot"],
+    ["shot_hit", "Shots that hit", "Each decision whose shots hurt something"]]],
+  ["Supplies", [["pickup_weapon", "Weapons", "Each new gun"], ["pickup_ammo", "Ammo", "Each round picked up", r => `up to ×${1 + r.need_boost} when running low`],
+    ["pickup_health", "Health", "Each health point picked up", r => `up to ×${1 + r.need_boost / 2} when badly hurt`], ["pickup_armor", "Armor", "Each armor point picked up"]]],
+  ["Penalties", [["death", "Death", "Dying"], ["damage_taken", "Damage taken", "Each health point lost"], ["ammo_used", "Ammo used", "Each round fired"], ["living", "Time passing", "Every decision, about 9 a second"],
+    ["futile_use", "Useless use", "Trying a locked door without its key"], ["idle_fire", "Idle fire", "Shooting with no enemy in view"], ["cornered", "Cornered", "Each decision boxed in with an enemy in view"],
+    ["shot_miss", "Shots that miss", "Each decision whose shots hurt nothing"], ["turn_flip", "Turning back and forth", "Each turn that undoes the one before"]]],
+];
+const TERMS = Object.fromEntries(RULES.flatMap(([, list]) => list.map(([k, n]) => [k, n])));
+const signed = (v, d) => (v > 0 ? "+" : v < 0 ? "−" : "") + (d == null ? String(Math.abs(v)) : Math.abs(v).toFixed(d));
 
-const css = n => getComputedStyle(document.querySelector(".viz-root")).getPropertyValue(n).trim();
-const esc = s => String(s).replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
-const fmt = (v, d = 2) => v == null || isNaN(v) ? "n/a" : (+v).toFixed(d);
-const pct = v => v == null || isNaN(v) ? "n/a" : Math.round(v * 100) + "%";
-const nTxt = n => n == null ? "" : ` <span class="n">n ${Math.round(n)}</span>`;
-const mean = a => { const v = a.filter(x => x != null && !isNaN(x)); return v.length ? v.reduce((s, x) => s + x, 0) / v.length : null; };
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+const ok = v => v != null && !Number.isNaN(v);
+const pct = v => ok(v) ? Math.round(v * 100) + "%" : "–";
+const num = (v, d = 1) => ok(v) ? (+v).toFixed(d) : "–";
+const last = a => { for (let i = (a || []).length - 1; i >= 0; i--) if (ok(a[i])) return a[i]; return null; };
+const query = new URLSearchParams(location.search);
+const state = {run: query.get("run") || "", ref: query.get("ref") || "", level: query.get("level") || "all"};
+let A = null, R = null, ask = 0;  // the run shown, the run compared with, the newest request
 
-function segmented(id, opts, key) {
-  const el = document.getElementById(id);
-  el.innerHTML = opts.map(o => `<button type="button" data-k="${o.k}" aria-pressed="${state[key] === o.k}">${esc(o.name)}</button>`).join("");
-  el.querySelectorAll("button").forEach(b => b.addEventListener("click", () => {
-    state[key] = b.dataset.k;
-    try { localStorage.setItem("doom-dash", JSON.stringify(state)); } catch (e) {}
-    segmented(id, opts, key);
-    if (P) render(P);
-  }));
+// ---- Charts ------------------------------------------------------------------------------------------------
+const tip = $("tip");
+function showTip(x, y, title, rows) {
+  tip.innerHTML = `<b>${esc(title)}</b>` + rows.map(([k, v]) => `<div><span>${esc(k)}</span><span>${esc(v)}</span></div>`).join("");
+  tip.hidden = false;
+  const w = tip.offsetWidth, h = tip.offsetHeight;
+  tip.style.left = Math.max(8, x + 16 + w > innerWidth ? x - w - 16 : x + 16) + "px";
+  tip.style.top = Math.max(8, Math.min(innerHeight - h - 8, y - h / 2)) + "px";
+}
+// Lines over updates. s: {name, ys, c, dash, xs, dots, label}; o: {y0, y1, fmt, axis, step, band, x1}
+function plot(el, xs, series, o) {
+  const W = el.clientWidth, H = el.clientHeight;
+  if (!W || !H) return;
+  const named = o.axis && series.some(s => s.label), m = o.axis ? {l: 40, r: named ? 92 : 8, t: 6, b: 20} : {l: 0, r: 3, t: 3, b: 3};
+  const vals = series.flatMap(s => s.ys).filter(ok), y0 = o.y0 ?? Math.min(...vals, 0), y1 = Math.max(o.y1 ?? Math.max(...vals, 1e-9) * 1.08, y0 + 1e-9);
+  const x0 = Math.min(xs[0], ...series.map(s => (s.xs || xs)[0]).filter(ok)), x1 = Math.max(o.x1 ?? xs[xs.length - 1], x0 + 1);
+  const X = v => m.l + (v - x0) / (x1 - x0) * (W - m.l - m.r), Y = v => H - m.b - (Math.min(y1, Math.max(y0, v)) - y0) / (y1 - y0) * (H - m.t - m.b);
+  let g = "";
+  if (o.band) g += `<rect x="${m.l}" width="${W - m.l - m.r}" y="${Y(o.band[1])}" height="${Y(o.band[0]) - Y(o.band[1])}" style="fill:var(--sel)"/>`;
+  if (o.axis) {
+    const n = H < 130 ? 2 : 4;
+    for (let i = 0; i <= n; i++) { const v = y0 + (y1 - y0) * i / n; g += `<line x1="${m.l}" x2="${W - m.r}" y1="${Y(v)}" y2="${Y(v)}" style="stroke:var(${i ? "--rule" : "--axis"})"/><text x="${m.l - 8}" y="${Y(v) + 4}" text-anchor="end">${o.fmt(v)}</text>`; }
+    for (let i = 0; i <= 4; i++) { const v = x0 + (x1 - x0) * i / 4; g += `<text x="${X(v)}" y="${H - 3}" text-anchor="${i ? i === 4 ? "end" : "middle" : "start"}">${i ? "" : "update "}${Math.round(v)}</text>`; }
+  } else g += `<line x1="0" x2="${W}" y1="${H - m.b + 1}" y2="${H - m.b + 1}" style="stroke:var(--rule)"/>`;
+  const names = [];
+  for (const s of series) {
+    const sx = s.xs || xs; let d = "", prev = null, end = null;
+    sx.forEach((x, i) => {
+      const v = s.ys[i]; if (!ok(v) || x > x1) return;  // joined across the gap a level-up leaves while its games are counted afresh
+      d += prev == null ? `M${X(x).toFixed(1)} ${Y(v).toFixed(1)}` : (o.step ? `H${X(x).toFixed(1)}V${Y(v).toFixed(1)}` : `L${X(x).toFixed(1)} ${Y(v).toFixed(1)}`);
+      prev = v; end = [x, v];
+    });
+    if (!s.ring) g += `<path d="${d}" fill="none" stroke-width="${o.axis ? 2 : 1.6}" stroke-linejoin="round" stroke-linecap="round" ${s.dash ? 'stroke-dasharray="4 4"' : ""} style="stroke:var(${s.c})"/>`;
+    if (s.dots) sx.forEach((x, i) => { if (ok(s.ys[i])) {
+      if (s.err && ok(s.err[i])) g += `<line x1="${X(x)}" x2="${X(x)}" y1="${Y(s.ys[i] - s.err[i])}" y2="${Y(s.ys[i] + s.err[i])}" style="stroke:var(--axis)" stroke-width="2"/>`;
+      g += `<circle cx="${X(x)}" cy="${Y(s.ys[i])}" r="4.5" stroke-width="2" style="fill:var(--panel);stroke:var(${s.c})"/>`; } });
+    if (s.label && end) names.push([Y(end[1]), `${s.label} ${o.fmt(end[1])}`]);
+  }
+  names.sort((a, b) => a[0] - b[0]);
+  names.forEach((n, i) => { if (i) n[0] = Math.max(n[0], names[i - 1][0] + 15); });
+  const over = names.length ? names[names.length - 1][0] - (H - m.b) : 0;
+  if (over > 0) names.forEach((n, i) => { n[0] = Math.min(n[0], H - m.b - 15 * (names.length - 1 - i)); });
+  for (const [y, t] of names) g += `<text x="${W - m.r + 8}" y="${y + 4}">${esc(t)}</text>`;
+  el.innerHTML = `<svg role="img" aria-label="${esc(o.name)}">${g}<line class="at" y1="${m.t}" y2="${H - m.b}" style="stroke:var(--ink-2)" visibility="hidden"/></svg>`;
+  const at = el.querySelector(".at");
+  el.onpointermove = e => {
+    const v = x0 + (e.clientX - el.getBoundingClientRect().left - m.l) / (W - m.l - m.r) * (x1 - x0);
+    const near = a => a.reduce((b, x, i) => Math.abs(x - v) < Math.abs(a[b] - v) ? i : b, 0);
+    const i = near(xs);
+    at.setAttribute("x1", X(xs[i])); at.setAttribute("x2", X(xs[i])); at.setAttribute("visibility", "visible");
+    showTip(e.clientX, e.clientY, `Update ${xs[i]}`, series.map(s => { if (!s.xs) return [s.name, o.fmt(s.ys[i])]; const j = near(s.xs); return [`${s.name}, update ${s.xs[j]}`, o.fmt(s.ys[j])]; }));
+  };
+  el.onpointerleave = () => { at.setAttribute("visibility", "hidden"); tip.hidden = true; };
+}
+const jobs = [];  // charts of the current page, drawn once their boxes have a size
+const chart = (cls, xs, series, o, style = "") => { jobs.push([xs, series, o]); return `<div class="${cls}" style="${style}" data-chart="${jobs.length - 1}"></div>`; };
+const drawAll = () => document.querySelectorAll("[data-chart]").forEach(el => plot(el, ...jobs[el.dataset.chart]));
+
+function ends(s, what) {
+  const t = ENDS.map(([k, n]) => `${n} ${pct(s[k])}`).join(", ");
+  return `<div class="ends" role="img" aria-label="${esc(t)}" title="${esc(`${what}: ${t}`)}">${ENDS.filter(([k]) => s[k] > 0).map(([k, , c]) => `<span style="flex:${s[k]} 0 0;background:var(${c})"></span>`).join("")}</div>`;
 }
 
-function legend(id, items, square = false) {
-  document.getElementById(id).innerHTML = items.map(t => square
-    ? `<span><i class="sq" style="background:${css(t.c)}"></i>${esc(t.name)}</span>`
-    : `<span><svg viewBox="0 0 16 8"><line x1="1" x2="15" y1="4" y2="4" stroke="${css(t.c)}" stroke-width="2" stroke-linecap="round" ${t.dash ? 'stroke-dasharray="3 3"' : ""}/></svg>${esc(t.name)}</span>`).join("");
+// ---- Numbers -----------------------------------------------------------------------------------------------
+function pooled(run, ids) {  // all games of these kinds together, near-exit starts left out
+  const got = ids.filter(t => t !== "10").map(t => run.kinds[t] && run.kinds[t].now).filter(s => s && s.games);
+  const n = got.reduce((a, s) => a + s.games, 0);
+  return n ? {n, ...Object.fromEntries(ENDS.map(([k]) => [k, got.reduce((a, s) => a + s.games * (s[k] || 0), 0) / n]))} : null;
+}
+function pooledTrend(run, ids) {
+  const ks = ids.filter(t => t !== "10" && run.kinds[t]).map(t => run.kinds[t]);
+  return run.updates.map((_, i) => { let n = 0, e = 0; for (const k of ks) if (ok(k.trend.exit[i])) { n += k.games[i]; e += k.games[i] * k.trend.exit[i]; } return n ? e / n : null; });
+}
+function refAt(t, key) {  // the compared run's value at this run's newest update, or null once that run had ended
+  if (!R || !R.kinds[t]) return null;
+  let i = -1; R.updates.forEach((u, j) => { if (u <= A.update) i = j; });
+  const gap = R.updates.length > 1 ? R.updates[1] - R.updates[0] : 10;
+  return i < 0 || A.update - R.updates[i] > Math.max(20, gap) ? null : R.kinds[t].trend[key][i];
+}
+const refLine = (ys, name = "") => R && ys ? [{name: name || R.run, xs: R.updates, ys, c: "--plot", dash: true}] : [];
+const since = s => s < 90 ? `${Math.round(s)} s ago` : s < 5400 ? `${Math.round(s / 60)} min ago` : s < 172800 ? `${Math.round(s / 3600)} h ago` : `${Math.round(s / 86400)} days ago`;
+
+// ---- Page --------------------------------------------------------------------------------------------------
+function render() {
+  const hold = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.level : null;
+  jobs.length = 0; tip.hidden = true;
+  if (!A.kinds[state.level]) state.level = "all";
+  renderTop(); renderLevels(); renderDetail(); renderLearner(); renderRules(); renderPoints(); drawAll();
+  if (hold) { const b = document.querySelector(`[data-level="${hold}"]`); if (b) b.focus({preventScroll: true}); }
 }
 
-function empty(id, text) { document.getElementById(id).innerHTML = `<div class="note">${esc(text)}</div>`; }
-
-// Line chart. series: {name, short, c, dash, ys, ns}. opt: {y0, y1, band, ref, dots, H, endLabels, yfmt, xname, label, tip}.
-function lineChart(el, xs, series, opt) {
-  const W = opt.W || 560, H = opt.H || 230, lw = opt.endLabels ? 78 : 12, m = {l: 44, r: lw, t: 10, b: 26};
-  const iw = W - m.l - m.r, ih = H - m.t - m.b;
-  const ux = [...new Set(xs)].sort((a, b) => a - b);
-  let x0 = Math.min(...xs), x1 = Math.max(...xs);
-  if (x1 === x0) { x0 -= 100; x1 += 100; } else if (opt.dots) { const pad = (x1 - x0) * 0.04; x0 -= pad; x1 += pad; }
-  const xticks = !opt.dots ? [0, 1, 2, 3, 4].map(i => x0 + (x1 - x0) * i / 4)
-    : ux.length <= 6 ? ux : [...new Set([0, 1, 2, 3, 4].map(i => ux[Math.round(i * (ux.length - 1) / 4)]))];
-  const all = series.flatMap(s => s.ys).filter(v => v != null && !isNaN(v)).concat(opt.extra || []);
-  let y0 = opt.y0 ?? (all.length ? Math.min(...all) : 0), y1 = opt.y1 ?? (all.length ? Math.max(...all) : 1);
-  if (y1 - y0 < 1e-9) { y0 -= 1; y1 += 1; }
-  if (opt.y1 == null) y1 += (y1 - y0) * 0.08;
-  if (opt.y0 == null) y0 -= (y1 - y0) * 0.08;
-  const X = v => m.l + (v - x0) / (x1 - x0) * iw, Y = v => m.t + ih - (Math.max(y0, Math.min(y1, v)) - y0) / (y1 - y0) * ih;
-  const sec = css("--text-secondary");
-  let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(opt.label)}">`;
-  if (opt.band) s += `<rect x="${m.l}" width="${iw}" y="${Y(opt.band[1])}" height="${Math.max(0, Y(opt.band[0]) - Y(opt.band[1]))}" fill="${css("--band")}"/>`;
-  const ny = H < 160 ? 2 : 4;
-  for (let i = 0; i <= ny; i++) {
-    const v = y0 + (y1 - y0) * i / ny, y = Y(v);
-    s += `<line x1="${m.l}" x2="${m.l + iw}" y1="${y}" y2="${y}" stroke="${css(i ? "--grid" : "--axis")}"/>`;
-    s += `<text x="${m.l - 6}" y="${y + 4}" text-anchor="end" font-size="11" fill="${sec}">${opt.yfmt(v)}</text>`;
-  }
-  for (const v of xticks) s += `<text x="${X(v)}" y="${H - 7}" text-anchor="middle" font-size="11" fill="${sec}">${opt.dots ? "u" : ""}${Math.round(v)}</text>`;
-  if (opt.ref != null) s += `<line x1="${m.l}" x2="${m.l + iw}" y1="${Y(opt.ref)}" y2="${Y(opt.ref)}" stroke="${sec}" stroke-dasharray="4 4"/>`;
-  const ends = [];
-  for (const se of series) {
-    let d = "", pen = false, lastI = -1;
-    xs.forEach((x, i) => { const v = se.ys[i]; if (v == null || isNaN(v)) { pen = false; return; } d += (pen ? "L" : "M") + X(x).toFixed(1) + " " + Y(v).toFixed(1); pen = true; lastI = i; });
-    s += `<path d="${d}" fill="none" stroke="${css(se.c)}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" ${se.dash ? 'stroke-dasharray="5 4"' : ""}/>`;
-    const lone = xs.map((x, i) => se.ys[i] != null && (i === 0 || se.ys[i - 1] == null) && (i === xs.length - 1 || se.ys[i + 1] == null));
-    xs.forEach((x, i) => { if (se.ys[i] != null && (opt.dots || lone[i])) s += `<circle cx="${X(x)}" cy="${Y(se.ys[i])}" r="4" fill="${css(se.c)}" stroke="${css("--surface-1")}" stroke-width="2"/>`; });
-    if (lastI >= 0) ends.push({y: Y(se.ys[lastI]), text: `${se.short || se.name} ${opt.yfmt(se.ys[lastI])}`});
-  }
-  if (opt.endLabels) {
-    ends.sort((a, b) => a.y - b.y);
-    for (let i = 1; i < ends.length; i++) ends[i].y = Math.max(ends[i].y, ends[i - 1].y + 12);
-    const over = ends.length ? ends[ends.length - 1].y - (m.t + ih) : 0;
-    if (over > 0) ends.forEach(e => e.y -= over);
-    for (const e of ends) s += `<text x="${m.l + iw + 6}" y="${e.y + 4}" font-size="11" fill="${sec}">${esc(e.text)}</text>`;
-  }
-  s += `<line class="xh" x1="0" x2="0" y1="${m.t}" y2="${m.t + ih}" stroke="${sec}" stroke-width="1" visibility="hidden"/>`;
-  s += `<rect x="${m.l}" y="${m.t}" width="${iw}" height="${ih}" fill="transparent"/></svg><div class="tip"></div>`;
-  el.innerHTML = s;
-  const svg = el.querySelector("svg"), tip = el.querySelector(".tip"), xh = el.querySelector(".xh");
-  svg.addEventListener("pointermove", e => {
-    const r = svg.getBoundingClientRect(), px = (e.clientX - r.left) / r.width * W;
-    let best = 0; xs.forEach((x, i) => { if (Math.abs(X(x) - px) < Math.abs(X(xs[best]) - px)) best = i; });
-    xh.setAttribute("x1", X(xs[best])); xh.setAttribute("x2", X(xs[best])); xh.setAttribute("visibility", "visible");
-    tip.innerHTML = `<div>${esc(opt.xname(best))}</div>` + series.map(se => `<div class="row"><span><i style="background:${css(se.c)}"></i>${esc(se.name)}</span><span>${opt.tip ? opt.tip(se, best) : `<b>${opt.yfmt(se.ys[best])}</b>${se.ns ? nTxt(se.ns[best]) : ""}`}</span></div>`).join("");
-    tip.style.display = "block";
-    const left = (X(xs[best]) / W) * r.width;
-    tip.style.left = (left > r.width * 0.55 ? left - tip.offsetWidth - 12 : left + 12) + "px";
-    tip.style.top = "8px";
-  });
-  svg.addEventListener("pointerleave", () => { tip.style.display = "none"; xh.setAttribute("visibility", "hidden"); });
-}
-
-// Rate for real-map tier t (8 Freedoom, 9 community, 10 near-exit starts) in one diag row, for the chosen skill slice. Returns {v, n}.
-function realStat(r, t, m, skill) {
-  if (skill === "all") return {v: r[`t${t}_${m}`], n: r[`t${t}_games`]};
-  let n = 0, e = 0, d = 0;
-  for (const k of skill === "3" ? [3] : [1, 2]) {
-    const g = r[`t${t}_s${k}_games`];
-    if (!g) continue;
-    n += g; e += g * (r[`t${t}_s${k}_exit`] || 0); d += g * (r[`t${t}_s${k}_dead`] || 0);
-  }
-  if (!n) return {v: null, n: null};
-  return {v: m === "exit" ? e / n : m === "dead" ? d / n : Math.max(0, 1 - (e + d) / n), n};
-}
-
-function realLatest(tiers, skill) {
-  // Freedoom and community pooled, games-weighted, from the newest diag row.
-  let n = 0, e = 0, d = 0;
-  for (const t of ["8", "9"]) {  // not 10: near-exit starts would inflate the headline
-    const s = tiers[t];
-    if (!s) continue;
-    const parts = skill === "all" ? [{games: s.games, exit: s.exit, dead: s.dead}]
-      : Object.entries(s.by_skill || {}).filter(([k]) => skill === "3" ? +k === 3 : +k < 3).map(([, b]) => b);
-    for (const b of parts) { n += b.games || 0; e += (b.games || 0) * (b.exit || 0); d += (b.games || 0) * (b.dead || 0); }
-  }
-  return n ? {exit: e / n, dead: d / n, n} : null;
-}
-
-function render(p) {
-  document.getElementById("view-main").hidden = state.view !== "main";
-  document.getElementById("view-diff").hidden = state.view !== "diff";
-  if (state.view === "diff") renderDiff(p);
-  else renderMain(p);
-}
-
-// Difference tab: this run minus the reference run (dashboard_data --compare) at the same update, per generated tier.
-function renderDiff(p) {
-  const RUN = p.run, cmp = p.compare;
-  document.getElementById("title").textContent = `Doom-AI training: ${RUN}`;
-  document.getElementById("updated").textContent = "page refreshed " + new Date().toLocaleTimeString();
-  const ids = ["exit", "dead", "to", "level"];
-  if (!cmp || !cmp.run) {
-    document.getElementById("subtitle").textContent = "no reference run";
-    document.getElementById("diff-sub").textContent = "";
-    document.getElementById("diff-tiles").innerHTML = "";
-    for (const id of ids) { empty(`c-diff-${id}`, "Run the refresher with a reference run: runs/dashboard/refresh.sh THIS_RUN REFERENCE_RUN."); document.getElementById(`lg-diff-${id}`).innerHTML = ""; }
-    return;
-  }
-  const REF = cmp.run, diag = p.diag || [], refAt = {};
-  (cmp.rows || []).forEach(r => { refAt[r.update] = r; });
-  const rows = diag.filter(r => refAt[r.update] && refAt[r.update].ref_update != null);
-  document.getElementById("subtitle").textContent = `${RUN} minus ${REF}, matched by update`;
-  document.getElementById("diff-sub").textContent = rows.length
-    ? `Both runs' rolling last 100 games per tier, compared at updates ${rows[0].update}-${rows[rows.length - 1].update}` +
-      (cmp.last_update != null && diag.length && diag[diag.length - 1].update > cmp.last_update ? `; ${REF} stops at update ${cmp.last_update}, so later updates have nothing to compare` : "") + "."
-    : `No matching updates yet (${REF} has diagnostics up to update ${cmp.last_update ?? "none"}).`;
-  const sign = v => v == null || isNaN(v) ? "n/a" : (v > 0 ? "+" : v < 0 ? "-" : "") + Math.abs(Math.round(v * 100));
-  const pts = v => v == null || isNaN(v) ? "n/a" : sign(v) + " pts";
-  const lvl = v => v == null || isNaN(v) ? "n/a" : (v > 0 ? "+" : "") + v.toFixed(1);
-  const METRICS = [{id: "exit", k: "exit", name: "Exit rate", f: pts, raw: pct}, {id: "dead", k: "dead", name: "Death rate", f: pts, raw: pct},
-    {id: "to", k: "timeout", name: "Out-of-time rate", f: pts, raw: pct}, {id: "level", k: "level", name: "Layout size", f: lvl, raw: v => fmt(v, 1)}];
-  // Tiles: mean over the tiers both runs played, at the newest matched update.
-  const last = rows[rows.length - 1], lastRef = last ? refAt[last.update] : null;
-  document.getElementById("diff-tiles").innerHTML = last ? METRICS.map(m => {
-    const per = GEN.map(t => [last[`t${t.t}_${m.k}`], lastRef[`t${t.t}_${m.k}`]]).filter(([a, b]) => a != null && b != null);
-    const d = mean(per.map(([a, b]) => a - b));
-    return `<div class="tile"><div class="k">${m.name}, mean over tiers</div><div class="v">${m.f(d)}</div><div class="k">u${last.update}: ${RUN} ${m.raw(mean(per.map(x => x[0])))} vs ${REF} ${m.raw(mean(per.map(x => x[1])))}</div></div>`;
-  }).join("") : "";
-  if (!rows.length) { for (const id of ids) { empty(`c-diff-${id}`, "Nothing to compare yet."); document.getElementById(`lg-diff-${id}`).innerHTML = ""; } return; }
-  const xs = rows.map(r => r.update);
-  for (const m of METRICS) {
-    const series = GEN.map(t => {
-      const a = rows.map(r => r[`t${t.t}_${m.k}`]), b = rows.map(r => refAt[r.update][`t${t.t}_${m.k}`]);
-      return {...t, a, b, ys: a.map((v, i) => v == null || b[i] == null ? null : v - b[i])};
-    }).filter(se => se.ys.some(v => v != null));
-    const lim = m.k === "level" ? 1 : Math.min(1, Math.max(0.1, Math.ceil(Math.max(0, ...series.flatMap(se => se.ys).filter(v => v != null).map(Math.abs)) * 10) / 10));
-    legend(`lg-diff-${m.id}`, series);
-    lineChart(document.getElementById(`c-diff-${m.id}`), xs, series, {y0: -lim, y1: lim, ref: 0, endLabels: true, label: `${m.name}: ${RUN} minus ${REF}`, yfmt: m.f,
-      xname: i => `update ${xs[i]} (${REF} row u${refAt[xs[i]].ref_update})`,
-      tip: (se, i) => `<b>${m.f(se.ys[i])}</b> <span class="n">${m.raw(se.a[i])} vs ${m.raw(se.b[i])}</span>`});
-  }
-}
-
-function renderMain(p) {
-  const RUN = new URLSearchParams(location.search).get("run") || p.run;
-  const skillName = SKILLS.find(s => s.k === state.skill).name.toLowerCase();
-  let diag = p.diag || [], train = p.training || [];
-  const lastU = diag.length ? diag[diag.length - 1].update : train.length ? train[train.length - 1].update : 0;
-  const lo = state.range === "all" ? -Infinity : lastU - +state.range;
-  diag = diag.filter(r => r.update >= lo);
-  train = train.filter(r => r.update >= lo);
-  const specAll = (p.spec_scores || []).filter(r => r.run === RUN).sort((a, b) => a.update - b.update);
-  const spec = specAll.filter(r => r.update >= lo);
-  const dl = p.diag_latest || {}, tiers = dl.tiers || {};
-  const lastT = (p.training || [])[(p.training || []).length - 1] || {};
-
-  document.getElementById("title").textContent = `Doom-AI training: ${RUN}`;
-  const genPlayed = GEN.filter(t => tiers[t.t]).map(t => t.t), realPlayed = REAL.filter(t => tiers[t.t]).map(t => t.name);
-  const mix = realPlayed.length && p.real_skill_p ? `real-map skills 1/2/3 at ${p.real_skill_p.map(x => Math.round(x * 100)).join("/")}%` : "";
-  document.getElementById("subtitle").textContent = lastT.update
-    ? `update ${lastT.update}, ${Math.round(lastT.minutes)} min since start or resume, ${lastT.decisions_per_s} decisions/s; ` +
-      [genPlayed.length ? `generated tiers ${genPlayed.join(", ")}` : "", realPlayed.length ? `real maps (${realPlayed.join(", ")})` : "no real maps", mix].filter(Boolean).join("; ")
-    : "no training lines yet";
-  document.getElementById("updated").textContent = "page refreshed " + new Date().toLocaleTimeString();
-
-  // Tiles
-  const lastSpec = specAll[specAll.length - 1], bestSpec = specAll.length ? specAll.reduce((a, b) => (b.total > a.total ? b : a)) : null;
-  const rl = realLatest(tiers, state.skill);
-  const fwd = (dl.action_share || {}).move;
-  const recentKl = mean((p.training || []).slice(-20).map(r => r.kl));
-  const klClass = recentKl == null ? "" : recentKl < 0.005 ? "low" : recentKl > 0.03 ? "high" : "ok";
-  const klWord = recentKl == null ? "" : recentKl < 0.005 ? "too small: barely learning" : recentKl > 0.03 ? "too large: unstable" : "in the healthy band";
-  const t4 = tiers["4"] || {}, t5 = tiers["5"] || {}, t6 = tiers["6"] || {}, t7 = tiers["7"] || {};
-  const tiles = [
-    ["Spec score (quick)", lastSpec ? fmt(lastSpec.total, 1) : "n/a", lastSpec ? `u${lastSpec.update}; best ${fmt(bestSpec.total, 1)} at u${bestSpec.update}; ${specAll.length} tests` : "no quick test of this run yet"],
-    ["Held-out real maps finished", lastSpec ? `${lastSpec.real_exits}/${lastSpec.real_maps}` : "n/a", lastSpec ? `u${lastSpec.update}, skill 3` : ""],
-    [`Real maps: exit (practice)`, rl ? pct(rl.exit) : "n/a", rl ? `${skillName}, n ${rl.n} games` : "no real-map games yet"],
-    [`Real maps: died (practice)`, rl ? pct(rl.dead) : "n/a", rl ? `${skillName}; rest out of time` : ""],
-    ["Tier 5 exit (practice)", pct(t5.exit), t5.games ? `n ${t5.games}; tier 4 ${pct(t4.exit)}, tier 6 ${pct(t6.exit)}, tier 7 ${pct(t7.exit)}` : ""],
-    ["Forward moves", fwd ? pct(fwd[1]) : "n/a", fwd ? `of decisions; back ${pct(fwd[2])}, none ${pct(fwd[0])}` : ""],
-    ["KL (last 20 lines)", recentKl == null ? "n/a" : recentKl.toFixed(4), `<span class="status ${klClass}">${klWord}</span>`],
+function renderTop() {
+  const L = A.log, live = ok(L.age) && L.age < 300, v = A.validations, v1 = v[v.length - 1], v0 = v[v.length - 2];
+  const [gen, real] = GROUPS.map(([, ids]) => pooled(A, ids)), left = live && A.args.hours ? A.args.hours * 60 - L.minutes : null;
+  $("status").textContent = (live ? "Training now" : "Not training") + (ok(L.age) ? `, last progress ${since(L.age)}` : "");
+  const when = left == null ? null : new Date(Date.now() - L.age * 1e3 + left * 6e4);
+  const figs = [
+    ["Update", ok(L.update) ? Math.max(L.update, A.update || 0) : A.update ?? "–", L.steps ? `${(L.steps / 1e6).toFixed(1)} million decisions` : ""],
+    ["Validation score", v1 ? num(v1.score) : "–", v1 ? `±${num(v1.noise)} at update ${v1.update}${v0 ? `, was ${num(v0.score)}` : ""}` : "first one comes at update 500"],
+    ["Generated levels finished", gen ? pct(gen.exit) : "–", gen ? `${pct(gen.dead)} died, last ${gen.n} games` : "none played"],
+    ["Real maps finished", real ? pct(real.exit) : "–", real ? `${pct(real.dead)} died, last ${real.n} games` : "none played"],
+    ["Time left", left == null ? "–" : left <= 0 ? "ending" : `${Math.floor(left / 60)} h ${Math.round(left % 60)} min`, when ? `until ${when.toLocaleString([], {weekday: "short", hour: "2-digit", minute: "2-digit"})}` : "not training"],
+    ["Decisions per second", L.speed ?? "–", L.restarts ? `${L.restarts} game crash${L.restarts > 1 ? "es" : ""}, restarted` : "no game crashes"],
   ];
-  document.getElementById("tiles").innerHTML = tiles.map(t => `<div class="tile"><div class="k">${t[0]}</div><div class="v">${t[1]}</div><div class="k">${t[2]}</div></div>`).join("");
-
-  // 1. Finishing maps
-  const xs = diag.map(r => r.update), byU = i => `update ${xs[i]}`;
-  const rateOpt = (label, extra = {}) => ({y0: 0, y1: 1, label, yfmt: pct, xname: byU, endLabels: true, ...extra});
-  const cur = p.curriculum || {};
-  // Runs from before 2027-01-01 grew the layout first (explore_first) or had normal enemies throughout (raise_at).
-  const together = cur.sync_levels || (cur.ramp && cur.explore_first == null);
-  const risesWith = other => `Rises ${cur.combat_step} together with the ${other} once ${cur.combat_games} games pass ${pct(cur.combat_raise_at)} exits; falls 0.05 under 15%`;
-  document.getElementById("gen-level-sub").textContent = together ? `0 smallest, 1 full size. ${risesWith("enemy level")}`
-    : cur.explore_first
-    ? `0 smallest, 1 full size. Rises 0.1 when a tier passes ${pct(cur.explore_raise_at)} exits (30 games, no enemies); ${pct(cur.hard_share)} of games play full size anyway`
-    : cur.raise_at == null ? "0 smallest, 1 full size. Fixed: this run has no curriculum (--ramp)"
-    : `0 smallest, 1 full size. Rises 0.1 past ${pct(cur.raise_at)} exits, falls 0.05 under 15%`;
-  document.getElementById("gen-combat-sub").textContent = together ? `0 no enemies, 1 the tier's normal enemies. ${risesWith("layout")}`
-    : !cur.explore_first ? "No enemy curriculum: every game has the tier's normal enemies"
-    : cur.combat_raise_at > 1 ? "0 no enemies, 1 the tier's normal enemies. Enemies are switched off for this run"
-    : `0 no enemies, 1 the tier's normal enemies. Rises 0.1 once the layout is full size and ${cur.combat_games} games pass ${pct(cur.combat_raise_at)} exits; falls 0.05 under 15%`;
-  const genSeries = k => GEN.map(t => ({...t, ys: diag.map(r => r[`t${t.t}_${k}`]), ns: diag.map(r => r[`t${t.t}_games`])}));
-  const realSeries = k => REAL.map(t => { const st = diag.map(r => realStat(r, t.t, k, state.skill)); return {...t, ys: st.map(x => x.v), ns: st.map(x => x.n)}; });
-  for (const id of ["real-exit-sub", "real-dead-sub", "real-to-sub"]) document.getElementById(id).textContent =
-    `Rolling last 100 games per kind, ${skillName}${state.skill === "all" ? "" : " (a skill bucket is often 10-50 games: hover for n)"}`;
-  if (diag.length) {
-    legend("lg-gen-exit", GEN); legend("lg-gen-dead", GEN); legend("lg-real-exit", REAL); legend("lg-real-dead", REAL); legend("lg-real-to", REAL);
-    lineChart(document.getElementById("c-gen-exit"), xs, genSeries("exit"), rateOpt("Generated levels exit rate"));
-    lineChart(document.getElementById("c-gen-dead"), xs, genSeries("dead"), rateOpt("Generated levels death rate"));
-    legend("lg-gen-level", GEN); legend("lg-gen-combat", GEN);
-    const lvlOpt = label => ({y0: 0, y1: 1, label, yfmt: v => v == null ? "n/a" : v.toFixed(2), xname: byU, endLabels: true});
-    lineChart(document.getElementById("c-gen-level"), xs, genSeries("level"), lvlOpt("Layout size"));
-    lineChart(document.getElementById("c-gen-combat"), xs, genSeries("combat"), lvlOpt("Enemy level"));
-    legend("lg-gen-upg", GEN); legend("lg-gen-upgn", GEN);
-    lineChart(document.getElementById("c-gen-upg"), xs, genSeries("upgrade_rate"), rateOpt("Weapon upgrade rate"));
-    const upg = genSeries("better_pickups"), upgMax = Math.max(1, ...upg.flatMap(s => s.ys).filter(v => v != null));
-    lineChart(document.getElementById("c-gen-upgn"), xs, upg, {y0: 0, y1: Math.ceil(upgMax), label: "Upgrades per game", yfmt: v => v == null ? "n/a" : v.toFixed(2), xname: byU, endLabels: true});
-    const re = realSeries("exit"), reMax = Math.max(0.1, ...re.flatMap(s => s.ys).filter(v => v != null));
-    lineChart(document.getElementById("c-real-exit"), xs, re, rateOpt("Real maps exit rate", {y1: Math.min(1, Math.ceil(reMax * 10) / 10)}));
-    lineChart(document.getElementById("c-real-dead"), xs, realSeries("dead"), rateOpt("Real maps death rate"));
-    lineChart(document.getElementById("c-real-to"), xs, realSeries("timeout"), rateOpt("Real maps out of time"));
-  } else {
-    for (const id of ["c-gen-exit", "c-gen-dead", "c-gen-level", "c-gen-combat", "c-real-exit", "c-real-dead", "c-real-to"]) empty(id, "Waiting for runs/" + RUN + "/diag.jsonl (one row every 10 updates).");
-  }
-  legend("lg-ends", ENDS, true);
-  if (dl.tiers) {
-    document.getElementById("ends-sub").textContent = `Last 100 games of each kind at update ${dl.update}; real maps also split by skill (skill 3 is what the tests use)`;
-    const rows = GEN.filter(t => tiers[t.t]).map(t => ({label: t.name, s: tiers[t.t], n: tiers[t.t].games}));
-    for (const t of REAL) {
-      const s = tiers[t.t];
-      if (!s) continue;
-      rows.push({gap: true}, {label: `${t.name}, all skills`, s, n: s.games});
-      for (const [k, b] of Object.entries(s.by_skill || {}).sort()) rows.push({label: `skill ${Math.round(+k)}`, sub: true, n: b.games, s: {exit: b.exit, dead: b.dead, timeout: Math.max(0, 1 - b.exit - b.dead)}});
-    }
-    document.getElementById("c-ends").innerHTML = rows.map(r => {
-      if (r.gap) return `<div class="gap"></div>`;
-      const parts = ENDS.map(e => ({...e, v: r.s[e.k] || 0})).filter(e => e.v > 0);
-      const title = `${r.label}: ` + ENDS.map(e => `${e.name} ${pct(r.s[e.k] || 0)}`).join(", ") + `, ${r.n} games`;
-      return `<div class="bar-row ${r.sub ? "sub-row" : ""}" title="${esc(title)}"><span>${esc(r.label)}</span><div class="bar-track">` +
-        parts.map(e => `<span style="width:${(100 * e.v).toFixed(1)}%;background:${css(e.c)}"></span>`).join("") +
-        `</div><span class="bar-val">${pct(r.s.exit)} exit, ${pct(r.s.dead)} die, ${pct(r.s.timeout)} time <span class="n">n ${Math.round(r.n)}</span></span></div>`;
-    }).join("");
-  } else empty("c-ends", "Waiting for the first diagnostics row.");
-
-  // 2. Spec test
-  if (spec.length) {
-    const sx = spec.map(r => r.update), sname = i => `u${sx[i]}, tested ${spec[i].tested_at.slice(5)}, ${spec[i].real_exits}/${spec[i].real_maps} real maps finished`;
-    document.getElementById("spec-sub").textContent = `5 generated levels per tier plus ${lastSpec.real_maps} held-out real maps; one tier moves several points between runs, so read the trend`;
-    lineChart(document.getElementById("c-spec"), sx, [{name: "Spec score", c: "--s1", ys: spec.map(r => r.total)}],
-      {dots: true, label: "Spec test score", yfmt: v => fmt(v, 1), xname: sname});
-    const ST = [{k: "tier1", name: "Tier 1", short: "T1", c: "--s1"}, {k: "tier2", name: "Tier 2", short: "T2", c: "--s2"}, {k: "tier3", name: "Tier 3", short: "T3", c: "--s3"},
-      {k: "tier5", name: "Tier 5 (official tier 4)", short: "T5", c: "--s4"}, {k: "freedoom", name: "Freedoom", short: "Freedoom", c: "--s7"}, {k: "packs", name: "Community", short: "Community", c: "--s6"}];
-    legend("lg-spec-tier", ST);
-    lineChart(document.getElementById("c-spec-tier"), sx, ST.map(t => ({...t, ys: spec.map(r => r[`${t.k}_pts`]), ns: spec.map(r => r[`${t.k}_maps`])})),
-      {dots: true, y0: 0, label: "Spec points per tier", yfmt: v => fmt(v, 0), xname: sname, endLabels: true});
-  } else {
-    const every = p.snapshot_every || 200, next = Math.ceil(((lastT.update || 0) + 1) / every) * every;
-    for (const id of ["c-spec", "c-spec-tier"]) empty(id, `No quick test of ${RUN} yet. Snapshots are saved every ${every} updates; the first is model_u${next}, tested a few minutes later.`);
-    document.getElementById("lg-spec-tier").innerHTML = "";
-  }
-  const real = (p.real_maps || []).filter(r => r.update >= lo);
-  const ups = [...new Set(real.map(r => r.update))].sort((a, b) => a - b).slice(-10);
-  if (ups.length) {
-    legend("lg-cells", ENDS.map(e => ({...e, name: e.name})), true);
-    const maps = [...new Set(real.map(r => `${r.kind}|${r.map}`))].sort();
-    const at = {};
-    real.forEach(r => { at[`${r.kind}|${r.map}|${r.update}`] = r; });
-    let h = `<div class="cells" style="grid-template-columns: minmax(120px, 170px) repeat(${ups.length}, minmax(44px, 56px))"><div></div>` +
-      ups.map(u => { const g = real.filter(r => r.update === u); return `<div class="maplabel" style="text-align:center">u${u}<br>${g.filter(r => r.result === "Exit").length}/${g.length}</div>`; }).join("");
-    for (const key of maps) {
-      const [kind, m] = key.split("|");
-      h += `<div class="maplabel" title="${esc(kind + ": " + m)}">${esc((kind === "Freedoom" ? "Freedoom " : "") + m)}</div>`;
-      for (const u of ups) {
-        const r = at[`${key}|${u}`];
-        h += r ? `<div class="cell ${r.result.split(" ")[0]}" title="${esc(`${m} at u${u}: ${r.result}, ${r.areas} areas, ${r.kills} kills, ${r.keys} keys, ${(r.seconds / 60).toFixed(1)} min, ${r.points} points`)}">${r.result === "Out of time" ? "T" : r.result[0]}${r.areas}</div>` : `<div></div>`;
-      }
-    }
-    document.getElementById("c-cells").innerHTML = h + "</div>";
-  } else { empty("c-cells", `No held-out real-map results for ${RUN} yet.`); document.getElementById("lg-cells").innerHTML = ""; }
-
-  // 3. Stalls
-  if (diag.length) {
-    const STALL = REAL.flatMap(t => [{...t, name: `${t.name}: since progress`, short: t.short, k: `t${t.t}_since_progress`},
-      {...t, name: `${t.name}: since new ground`, short: "", k: `t${t.t}_end_stall`, dash: true}]);
-    legend("lg-stall", STALL);
-    lineChart(document.getElementById("c-stall"), xs, STALL.map(s => ({...s, ys: diag.map(r => r[s.k] == null ? null : r[s.k] * DEC_S), ns: diag.map(r => r[`t${s.t}_games`])})),
-      {y0: 0, label: "Seconds since progress at game end", yfmt: v => v == null ? "n/a" : Math.round(v) + " s", xname: i => `update ${xs[i]}; out-of-time games: ${REAL.map(t => `${t.name} ${diag[i][`t${t.t}_timeout_since_progress`] == null ? "n/a" : Math.round(diag[i][`t${t.t}_timeout_since_progress`] * DEC_S) + " s"}`).join(", ")}`});
-    const MOVE = [{k: "move_fwd", name: "Forward", short: "Fwd", c: "--s1"}, {k: "move_none", name: "No move", short: "None", c: "--s2"}, {k: "move_back", name: "Backward", short: "Back", c: "--s3"}];
-    legend("lg-move", MOVE);
-    lineChart(document.getElementById("c-move"), xs, MOVE.map(m => ({...m, ys: diag.map(r => r[m.k])})), rateOpt("Move choices"));
-    legend("lg-rand", HEADS);
-    lineChart(document.getElementById("c-rand"), xs, HEADS.map(h => ({...h, short: h.name, ys: diag.map(r => r[`rand_${h.k}`])})), {y0: 0, y1: 0.5, label: "Randomness per action", yfmt: pct, xname: byU, endLabels: true});
-  } else for (const id of ["c-stall", "c-move", "c-rand"]) empty(id, "Waiting for the first diagnostics row.");
-
-  // 4. Reward terms on real maps
-  const tf = (tiers["8"] || {}).terms, tc = (tiers["9"] || {}).terms;
-  if (tf || tc) {
-    const kinds = REAL.filter(t => (tiers[t.t] || {}).terms);
-    legend("lg-terms", kinds, true);
-    const keys = [...new Set(kinds.flatMap(t => Object.keys(tiers[t.t].terms)))].filter(k => kinds.some(t => Math.abs(tiers[t.t].terms[k] || 0) >= 0.05));
-    keys.sort((a, b) => mean(kinds.map(t => tiers[t.t].terms[b] || 0)) - mean(kinds.map(t => tiers[t.t].terms[a] || 0)));
-    const vmax = Math.max(0.5, ...keys.flatMap(k => kinds.map(t => Math.abs(tiers[t.t].terms[k] || 0))));
-    let h = `<div class="terms">`;
-    for (const k of keys) {
-      h += `<span>${esc(TERM_LABEL[k] || k)}</span><div class="track"><div class="zero"></div>`;
-      kinds.forEach((t, j) => {
-        const v = tiers[t.t].terms[k] || 0, w = Math.abs(v) / vmax * 50;
-        const r = v >= 0 ? "0 3px 3px 0" : "3px 0 0 3px";
-        h += `<div class="b" title="${esc(`${t.name}, ${TERM_LABEL[k] || k}: ${v.toFixed(2)} per game`)}" style="top:${2 + j * 8}px;${v >= 0 ? `left:50%` : `right:50%`};width:${w.toFixed(2)}%;background:${css(t.c)};border-radius:${r}"></div>`;
-      });
-      h += `</div><span class="vals">${kinds.map(t => (tiers[t.t].terms[k] || 0).toFixed(2)).join(" / ")}</span>`;
-    }
-    h += `<span><b>Return per game</b></span><span></span><span class="vals"><b>${kinds.map(t => fmt(tiers[t.t].return, 1)).join(" / ")}</b></span></div>`;
-    document.getElementById("c-terms").innerHTML = h;
-    document.getElementById("terms-sub").textContent = `Mean reward per game, last 100 games of each, all skills, update ${dl.update}; values are ${kinds.map(t => t.name).join(" / ")}. Bars right of the line add reward, left subtract.`;
-  } else { empty("c-terms", "No real-map games in the diagnostics yet."); document.getElementById("lg-terms").innerHTML = ""; }
-
-  // 5. Learner health
-  const H = [
-    {name: "KL per update", rows: diag, k: "kl", band: [0.005, 0.03], y0: 0, y1: 0.04, f: v => fmt(v, 4), tf: v => fmt(v, 3), note: "band 0.005-0.03 is a healthy pace"},
-    {name: "Clip fraction", rows: diag, k: "clip", y0: 0, f: pct, tf: pct, note: "share of samples PPO clipped"},
-    {name: "Explained variance", rows: diag, k: "ev", y1: 1, f: v => fmt(v, 2), tf: v => fmt(v, 2), note: "how well the value head predicts returns"},
-    {name: "Decisions per second", rows: train, k: "decisions_per_s", y0: 0, f: v => v == null ? "n/a" : Math.round(v), tf: v => v == null ? "n/a" : Math.round(v), note: "throughput while training"},
-  ];
-  document.getElementById("health").innerHTML = H.map((h, i) => `<div class="card mini"><div class="sub">${h.name}</div><div class="v" id="hv${i}"></div><div class="chart" id="hc${i}"></div><div class="note">${h.note}</div></div>`).join("");
-  H.forEach((h, i) => {
-    const vals = h.rows.map(r => r[h.k]), last = [...vals].reverse().find(v => v != null);
-    document.getElementById(`hv${i}`).textContent = h.f(last);
-    if (h.rows.length) lineChart(document.getElementById(`hc${i}`), h.rows.map(r => r.update), [{name: h.name, c: "--s1", ys: vals}],
-      {W: 300, H: 130, y0: h.y0, y1: h.y1, band: h.band, label: h.name, yfmt: h.tf, xname: j => `update ${h.rows[j].update}`});
-  });
+  $("figures").innerHTML = figs.map(([k, v, n]) => `<div><dt>${k}</dt><dd><div class="v">${esc(v)}</div><div class="n">${esc(n)}</div></dd></div>`).join("");
 }
 
-async function draw() {
+function renderLevels() {
+  const ramp = Object.values(A.kinds).some(k => k.size), v = A.validations[A.validations.length - 1];
+  $("refkey").hidden = !R; if (R) $("refkey").lastChild.textContent = `Exit rate of ${R.run}`;
+  $("head").innerHTML = `<tr><th>Level</th>${ramp ? `<th class="l opt" title="How large the levels are and how many enemies they have: 0 smallest and empty, 1 full">Size, enemies</th>` : ""}
+    <th class="l opt" style="width:20%">Exit rate so far</th><th>Exit now</th>${R ? `<th title="Percentage points above or below ${esc(R.run)} at the same update">Compared</th>` : ""}
+    <th class="l" style="width:20%">How games end</th><th class="opt more">Died</th><th class="val" title="Exit rate in the newest validation: new levels at full size with every enemy">Validation</th><th class="opt more" title="Games behind these rates, at most the last 100">Games</th></tr>`;
+  let h = row("all", "Whole run", "scores and validation", null, null);
+  for (const [name, ids] of GROUPS) {
+    const here = ids.filter(t => A.kinds[t]), p = pooled(A, ids);
+    if (!here.length) continue;
+    h += `<tr class="group"><td>${name}</td>${ramp ? '<td class="opt"></td>' : ""}<td class="opt"></td><td>${p ? pct(p.exit) : ""}</td>${R ? "<td></td>" : ""}<td></td><td class="opt more">${p ? pct(p.dead) : ""}</td><td></td><td class="opt more">${p ? p.n : ""}</td></tr>`;
+    for (const t of here) h += row(t, KINDS[t][0], KINDS[t][1], A.kinds[t], v && v.kinds[t]);
+  }
+  $("rows").innerHTML = h; $("rows").parentNode.className = R ? "cmp" : "";
+  $("rows").onclick = e => { const tr = e.target.closest("tr[data-row]"); if (tr) pick(tr.dataset.row); };
+
+  function row(t, name, sub, k, val) {
+    const on = state.level === t, s = k && k.now;
+    const first = `<tr data-row="${t}" class="${on ? "on" : ""}"><td><button type="button" data-level="${t}" aria-pressed="${on}">${name}<small>${sub}</small></button></td>`;
+    if (!k) {
+      return first + `${ramp ? '<td class="opt"></td>' : ""}<td class="opt"></td><td></td>${R ? "<td></td>" : ""}<td></td><td class="opt more"></td><td></td><td class="opt more"></td></tr>`;
+    }
+    const size = last(k.size), en = last(k.enemies), same = size === en, was = refAt(t, "exit"), diff = s && ok(was) ? Math.round((s.exit - was) * 100) : null;
+    const meter = ok(size) ? `<span class="meter" title="Size ${num(size, 2)}, enemies ${num(en, 2)}"><i style="--p:${size * 100}%"></i>${same ? num(size) : `${num(size)}, ${num(en)}`}</span>` : "";
+    return first + `${ramp ? `<td class="l opt">${meter}</td>` : ""}
+      <td class="opt">${chart("spark", A.updates, [...refLine(R && R.kinds[t] && R.kinds[t].trend.exit), {name: "Exit", ys: k.trend.exit, c: "--exit"}], {y0: 0, y1: 1, x1: A.update, fmt: pct, name: `${name} exit rate over the run`})}</td>
+      <td class="x">${s ? pct(s.exit) : "–"}</td>${R ? `<td>${diff == null ? "–" : diff > 0 ? "+" + diff : diff < 0 ? "−" + -diff : "0"}</td>` : ""}
+      <td>${s ? ends(s, name) : ""}</td><td class="opt more">${s ? pct(s.dead) : "–"}</td><td class="val" title="${val ? `${val.n} levels at update ${v.update}` : "Not part of validation"}">${val ? val.n < 10 ? `${Math.round(val.exit * val.n)} of ${val.n}` : pct(val.exit) : "–"}</td>
+      <td class="opt more">${s ? s.games : 0}</td></tr>`;
+  }
+}
+
+function pick(t) { state.level = t; address(); render(); }
+
+function renderDetail() {
+  if (state.level === "all") return renderRun();
+  const t = state.level, k = A.kinds[t], s = k.now, [name, sub, about] = KINDS[t], ref = R && R.kinds[t];
+  const vs = A.validations.filter(v => v.kinds[t] && v.kinds[t].n >= 10);
+  let h = `<h2>${name}, ${sub}</h2><p class="soft">${about}</p><section><h3>How games end, over the run</h3>` +
+    chart("", A.updates, [...ENDS.map(([key, n, c]) => ({name: n, label: n === "Out of time" ? "Time" : n, ys: k.trend[key], c})), ...refLine(ref && ref.trend.exit, R && `Exit, ${R.run}`),
+      ...(vs.length ? [{name: "Validation exit", xs: vs.map(v => v.update), ys: vs.map(v => v.kinds[t].exit), c: "--exit", dots: true, ring: true}] : [])],
+      {y0: 0, y1: 1, x1: A.update, fmt: pct, axis: true, name: `${name}: exit, death and out-of-time rate by update`}, "height:220px") +
+    `<div class="key" style="margin-top:6px"><span>Last 100 games at each point, shown from ${A.min_games} games</span>${vs.length ? '<span><i class="ring"></i>Validation exit rate</span>' : ""}</div></section>`;
+  if (k.size) {
+    const same = k.size.every((v, i) => v === k.enemies[i]), a = A.args;
+    h += `<section><h3>${same ? "Level size and enemies" : "Level size (solid) and enemies (dashed)"}</h3>` + chart("", A.updates, [{name: same ? "Size and enemies" : "Size", ys: k.size, c: "--plot"}, ...(same ? [] : [{name: "Enemies", ys: k.enemies, c: "--plot", dash: true}])],
+      {y0: 0, y1: 1, x1: A.update, fmt: v => num(v), axis: true, step: true, name: `${name}: size and enemy level by update`}, "height:90px") +
+      (a.ramp && a.combat_step ? `<p class="soft">Both rise by ${a.combat_step} once ${a.combat_games} games reach ${pct(a.combat_raise_at)} exits. 1 is full size with every enemy.</p>` : "") + `</section>`;
+  }
+  if (!s) { $("detail").innerHTML = h + `<section class="soft">No games of this kind in the newest diagnostics.</section>`; return; }
+  const part = (n, b, g) => `<span>${esc(n)}</span>${ends(b, n)}<span>${pct(b.exit)} exit</span><span>${pct(b.dead)} died</span><span class="soft">${g} games</span>`;
+  const whole = b => ({...b, timeout: Math.max(0, 1 - b.exit - b.dead)});
+  const parts = [...Object.entries(s.by_skill || {}).sort().map(([x, b]) => part(`Skill ${Math.round(+x)}`, whole(b), b.games)), ...Object.entries(s.by_pack || {}).sort().map(([x, b]) => part(x, whole(b), b.games))];
+  h += `<section><h3>The latest ${s.games} games</h3><div class="split">${part("All", s, s.games)}${parts.join("")}</div></section><section class="pair"><div><h3>In an average game</h3><div class="facts">`;
+  for (const [key, label, d, x, unit = ""] of FACTS) if (ok(s[key])) {
+    const was = refAt(t, key);
+    h += `<span>${label}</span>${chart("spark", A.updates, [{name: label, ys: k.trend[key].map(v => ok(v) ? v * x : null), c: "--plot"}], {y0: key === "return" ? undefined : 0, x1: A.update, fmt: v => num(v, d) + unit, name: label})}<span ${ok(was) ? `title="${esc(R.run)}: ${num(was * x, d)}${unit}"` : ""}>${num(s[key] * x, d)}${unit}</span>`;
+  }
+  h += `</div></div><div><h3>Points gained and lost</h3><div class="terms" style="--zero:ZERO%">`;
+  const terms = Object.entries(s.terms || {}).filter(([, v]) => Math.abs(v) >= 0.05).sort((a, b) => b[1] - a[1]);
+  const most = Math.max(0, ...terms.map(x => x[1])), least = Math.min(0, ...terms.map(x => x[1])), span = most - least || 1, zero = -least / span * 100;
+  for (const [key, v] of terms) h += `<span>${esc(TERMS[key] || key.replaceAll("_", " "))}</span><div class="bar"><i style="background:var(${v > 0 ? "--exit" : "--died"});width:${Math.abs(v) / span * 100}%;${v > 0 ? `left:${zero}%;border-radius:0 3px 3px 0` : `right:${100 - zero}%;border-radius:3px 0 0 3px`}"></i></div><span>${v > 0 ? "+" : "−"}${Math.abs(v).toFixed(1)}</span>`;
+  $("detail").innerHTML = h.replace("ZERO", zero) + `</div></div></section>`;
+}
+
+function renderRun() {
+  const vs = A.validations, rv = R ? R.validations : [];
+  let h = `<h2>Whole run</h2><p class="soft">Validation plays new levels at full size with every enemy, so it is the fair measure of progress. Pick a level in the table for its full story.</p>`;
+  const both = (run, c, dash, tag) => GROUPS.map(([n, ids], i) => ({name: n + tag, label: dash ? "" : ["Generated", "Real"][i], xs: run.updates, ys: pooledTrend(run, ids), c, dash})).filter(s => s.ys.some(ok));
+  const practice = `<section><h3>Exit rate in practice, all levels together</h3>` + chart("", A.updates, [...(R ? both(R, "--plot", true, `, ${R.run}`) : []), ...both(A, "--exit", false, "")],
+    {y0: 0, y1: 1, x1: A.update, fmt: pct, axis: true, name: "Exit rate of generated levels and of real maps by update"}, "height:200px") + `<p class="soft">Practice gets harder as the AI improves, so a flat line here can still be progress.</p></section>`;
+  if (!vs.length) { $("detail").innerHTML = h + practice + `<section class="soft">No validation yet. They come every 500 updates.</section>`; return; }
+  const top = Math.max(...vs.concat(rv).map(v => v.score + (v.noise || 0)));
+  h += `<section><h3>Validation score</h3>` + chart("", [Math.max(0, vs[0].update - 250), ...vs.map(v => v.update), ...(A.update > vs[vs.length - 1].update ? [A.update] : [])],
+    [...(rv.length ? [{name: R.run, xs: rv.map(v => v.update), ys: rv.map(v => v.score), c: "--plot", dash: true}] : []), {name: "Score", label: "Score", xs: vs.map(v => v.update), ys: vs.map(v => v.score), err: vs.map(v => v.noise), c: "--exit", dots: true}],
+    {y0: 0, y1: Math.ceil(top / 4) * 4, fmt: v => num(v), axis: true, name: "Validation score by update"}, "height:230px") + `<p class="soft">Bars show the margin from the luck of the levels drawn.</p></section>`;
+  const show = vs.slice(-7), ids = GROUPS.flatMap(g => g[1]).filter(t => show.some(v => v.kinds[t]));
+  h += `<section><h3>Validation exit rate, level by level</h3><div class="scroll"><table class="grid-val"><thead><tr><th>At update</th>${show.map(v => `<th>${v.update}</th>`).join("")}</tr></thead><tbody>` +
+    ids.map(t => `<tr><td>${KINDS[t][0]} <span class="soft">${KINDS[t][1]}</span></td>${show.map(v => { const r = v.kinds[t]; return `<td${r ? ` title="${pct(r.dead)} died, ${r.n} levels" style="background:color-mix(in srgb, var(--exit) ${Math.round(r.exit * 45)}%, transparent)"` : ""}>${!r ? "–" : r.n < 10 ? `${Math.round(r.exit * r.n)} of ${r.n}` : pct(r.exit)}</td>`; }).join("")}</tr>`).join("") +
+    `</tbody></table></div></section>`;
+  $("detail").innerHTML = h + practice;
+}
+
+function renderLearner() {
+  const l = A.learner, xs = A.updates, rl = R && R.learner;
+  if (!l.kl) { $("learner").innerHTML = `<h2>The learner</h2><p class="soft">Waiting for the first diagnostics, at update 10.</p>`; return; }
+  const one = (key, name, fmt, note, o = {}) => `<div><h3>${name}</h3><div class="v">${fmt(last(l[key]))}</div>${chart("mini", xs, [...refLine(rl && rl[key]), {name, ys: l[key], c: "--plot"}], {y0: 0, x1: A.update, fmt, name, ...o})}<p class="soft">${note}</p></div>`;
+  const list = (name, note, rows, y1) => `<div class="wide"><h3>${name}</h3><div class="facts">${rows.map(([n, ys]) => `<span>${n}</span>${chart("spark", xs, [{name: n, ys, c: "--plot"}], {y0: 0, y1, x1: A.update, fmt: pct, name: n})}<span>${pct(last(ys))}</span>`).join("")}</div><p class="soft" style="margin-top:6px">${note}</p></div>`;
+  $("learner").innerHTML = `<h2>The learner</h2><div class="learn">` +
+    one("kl", "Policy change", v => num(v, 4), "KL per update; the shaded 0.005 to 0.03 is healthy", {y1: 0.04, band: [0.005, 0.03]}) +
+    one("clip", "Clipped samples", pct, "Lower is calmer") + one("ev", "Reward foresight", v => num(v, 2), "Explained variance; 1 is perfect", {y1: 1}) +
+    one("speed", "Speed", v => ok(v) ? String(Math.round(v)) : "–", "Decisions per second") +
+    list("How it moves", "Share of all decisions", [["Forward", l.move.forward], ["Standing still", l.move.still], ["Backward", l.move.back]], 1) +
+    list("How much it still experiments", "0% always picks the same action, 100% picks at random", [["Moving", l.random.move], ["Sidestepping", l.random.strafe], ["Turning", l.random.turn], ["Firing", l.random.attack], ["Using doors", l.random.use]], 1) + `</div>`;
+}
+
+function renderRules() {
+  const r = A.reward, off = RULES.flatMap(([, list]) => list.filter(([k]) => r && !r[k]).map(x => x[1].toLowerCase()));
+  if (!r) { $("rules").innerHTML = ""; return; }
+  $("rules").innerHTML = `<h2>The reward function</h2><p class="soft">What the AI is paid for and fined for while it practises. It learns to play for the highest total.</p><div class="rules">` +
+    RULES.map(([name, list]) => [name, list.filter(([k]) => r[k])]).filter(([, list]) => list.length).map(([name, list]) => `<section><h3>${name}</h3><dl>` + list.map(([k, n, when, extra]) => {
+      const more = extra ? extra(r) : "";
+      return `<dt>${n}<small>${when}</small></dt><dd>${signed(r[k])}${more ? `<small>${more}</small>` : ""}</dd>`;
+    }).join("") + `</dl></section>`).join("") + `</div>${off.length ? `<p class="soft" style="margin-top:12px">Switched off in this run: ${off.join(", ")}.</p>` : ""}`;
+}
+
+function renderPoints() {
+  const ids = GROUPS.flatMap(g => g[1]).filter(t => A.kinds[t] && A.kinds[t].now && A.kinds[t].now.terms);
+  if (!ids.length) { $("points").innerHTML = `<h2>Where it gains and loses points</h2><p class="soft">Waiting for the first diagnostics, at update 10.</p>`; return; }
+  const at = (t, k) => A.kinds[t].now.terms[k] || 0;
+  const pools = GROUPS.map(([name, all]) => [name, all.filter(t => t !== "10" && ids.includes(t))]).filter(g => g[1].length);
+  const pool = (g, k) => { const n = g.reduce((a, t) => a + A.kinds[t].now.games, 0); return g.reduce((a, t) => a + A.kinds[t].now.games * at(t, k), 0) / n; };
+  const rows = RULES.map(([name, list]) => [name, list.map(x => x[0]).filter(k => ids.some(t => Math.abs(at(t, k)) >= 0.005))]).filter(x => x[1].length), keys = rows.flatMap(x => x[1]);
+  const pv = pools.flatMap(([, g]) => keys.map(k => pool(g, k))), hi = Math.max(0, ...pv), lo = Math.min(0, ...pv), span = hi - lo || 1, zero = -lo / span * 100;
+  const top = Math.max(...ids.flatMap(t => keys.map(k => Math.abs(at(t, k)))));
+  const sum = (f, want) => keys.reduce((a, k) => a + (want * f(k) >= 0 ? f(k) : 0), 0), col = v => `var(${v > 0 ? "--exit" : "--died"})`;
+  const cell = (v, f) => { const all = sum(f, Math.sign(v) || 1);
+    return `<td title="${Math.round(v / (all || 1) * 100)}% of the points ${v < 0 ? "lost" : "gained"}" ${Math.abs(v) < 0.05 ? 'class="soft"' : ""} style="background:color-mix(in srgb, ${col(v)} ${Math.round(Math.sqrt(Math.abs(v) / top) * 50)}%, transparent)">${signed(Math.abs(v) < 0.05 ? 0 : v, 1)}</td>`; };
+  const bar = v => `<td><div class="both"><div style="--zero:${zero}%"><i style="background:${col(v)};width:${Math.abs(v) / span * 100}%;${v > 0 ? `left:${zero}%;border-radius:0 3px 3px 0` : `right:${100 - zero}%;border-radius:3px 0 0 3px`}"></i></div><span>${signed(Math.abs(v) < 0.05 ? 0 : v, 1)}</span></div></td>`;
+  const line = (name, f) => `<tr class="sum"><td>${name}</td>${pools.map(([, g]) => `<td>${signed(f(k => pool(g, k)), 1)}</td>`).join("")}${ids.map(t => `<td>${signed(f(k => at(t, k)), 1)}</td>`).join("")}</tr>`;
+  $("points").innerHTML = `<div class="top"><h2>Where it gains and loses points</h2><p class="soft">Average points per game over the latest games, up to 100 of each kind. Hover a number for its share of everything gained or lost there.</p></div>
+    <div class="key" style="margin-top:6px"><span><i style="background:var(--exit)"></i>Gained</span><span><i style="background:var(--died)"></i>Lost</span></div>
+    <div class="scroll"><table class="points"><thead><tr><th></th>${pools.map(([n]) => `<th class="pool">${n}</th>`).join("")}${ids.map(t => `<th title="${KINDS[t][1]}">${KINDS[t][0]}</th>`).join("")}</tr></thead><tbody>` +
+    rows.map(([name, list]) => line(name, f => list.reduce((a, k) => a + f(k), 0)) + list.map(k => `<tr><td>${TERMS[k]}</td>${pools.map(([, g]) => bar(pool(g, k))).join("")}${ids.map(t => cell(at(t, k), x => at(t, x))).join("")}</tr>`).join("")).join("") +
+    line("All points gained", f => sum(f, 1)) + line("All points lost", f => sum(f, -1)) + line("Total per game", f => keys.reduce((a, k) => a + f(k), 0)) + `</tbody></table></div>`;
+}
+
+// ---- Loading -----------------------------------------------------------------------------------------------
+async function get(url) { const r = await fetch(url), d = await r.json(); if (!r.ok) throw new Error(d.error || r.status); return d; }
+function address() {
+  const q = new URLSearchParams(); if (state.run) q.set("run", state.run); if (state.ref) q.set("ref", state.ref); if (state.level !== "all") q.set("level", state.level);
+  history.replaceState(null, "", q.size ? "?" + q : location.pathname);
+}
+async function load() {
+  const mine = ++ask;
   try {
-    P = await (await fetch("progress.json?" + Date.now())).json();
-    render(P);
+    const runs = await get("/api/runs");
+    if (!runs.length) throw new Error("no run has written diagnostics yet");
+    if (state.run && !runs.includes(state.run)) state.run = "";
+    const run = state.run || runs[0];  // without a choice the page follows the newest run
+    if (!runs.includes(state.ref) || state.ref === run) state.ref = "";
+    const [a, r] = await Promise.all([get("/api/run?name=" + encodeURIComponent(run)), state.ref ? get("/api/run?name=" + encodeURIComponent(state.ref)) : null]);
+    if (mine !== ask) return;
+    const opts = (list, cur) => list.map(n => `<option ${n === cur ? "selected" : ""}>${esc(n)}</option>`).join("");
+    if (document.activeElement !== $("run")) $("run").innerHTML = opts(runs, run);
+    if (document.activeElement !== $("ref")) $("ref").innerHTML = `<option value="">No other run</option>` + opts(runs.filter(n => n !== run), state.ref);
+    const sig = d => d && [d.run, d.update, d.validations.length].join(), fresh = sig(a) !== sig(A) || sig(r) !== sig(R);
+    A = a; R = r; $("error").hidden = true;
+    if (fresh) render(); else renderTop();  // leave the charts alone while nothing new was written
   } catch (e) {
-    document.getElementById("updated").textContent = "could not load progress.json: " + e.message;
-    console.error(e);
+    if (mine !== ask) return;
+    $("error").hidden = false; $("error").textContent = `Could not load the run (${e.message}). Trying again every 20 seconds; check that the dashboard program is still running.`;
   }
 }
-segmented("f-view", VIEWS, "view");
-segmented("f-skill", SKILLS, "skill");
-segmented("f-range", RANGES, "range");
-draw();
-setInterval(draw, 60000);
+$("run").onchange = e => { state.run = e.target.value; e.target.blur(); address(); load(); };
+$("ref").onchange = e => { state.ref = e.target.value; e.target.blur(); address(); load(); };
+let sizing; addEventListener("resize", () => { clearTimeout(sizing); sizing = setTimeout(drawAll, 120); });
+load(); setInterval(load, 20000);
 </script>
 </body>
 </html>

@@ -50,8 +50,8 @@ runs beside it as a `doomai.evaluate` subprocess.
 **`runs/NAME/` is how the tools talk to each other.** The trainer writes `config.json` (network and tracker inputs),
 `args.json` (all flags), `latest.pt` (resumable), `model_uN.pt` (plain weights), `eval_uN.json` and `diag.jsonl`.
 `spec_test --follow` writes `runs/spec/NAME_uN.json`; `focus.py` reads those and writes `tier_weights.json` back to
-the trainer; `autoship.py` reads the validation and spec results. `dashboard_data.py` also parses the trainer's
-stdout, which it expects at `runs/NAME.log`.
+the trainer; `autoship.py` reads the validation and spec results. `dashboard.py` reads
+`diag.jsonl`, `eval_uN.json`, `args.json` and the trainer's stdout, which it expects at `runs/NAME.log`.
 
 **Levels.** A generated level is an ASCII grid (legend in `maps/grid.py`). The same grid is compiled to a WAD and
 passed to `ShapedDoomEnv`, where `envs/subgoals.py` uses it for the progress reward. Real maps have no grid;

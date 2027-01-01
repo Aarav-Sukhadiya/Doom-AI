@@ -177,7 +177,8 @@ by the critic.
   checks (no banned imports, limits, strict weight loading) and that the trainer and the submitted agent produce the
   same outputs and choices for the same game.
 - **Tools**: `watch.py` and `live.py` show the agent playing; `best_attempts.py` keeps the best runs on the hardest
-  levels with video and a written review; `dashboard_data.py` feeds the progress dashboard.
+  levels with video and a written review;
+  `dashboard.py` serves the progress page, read live from `runs/`.
 
 ## 7. Results of the submitted agent
 
