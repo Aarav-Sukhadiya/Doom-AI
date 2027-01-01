@@ -27,6 +27,7 @@ here; the network code it shares with training lives in `submission/` and traini
 | `doomai/watch.py` | Plays one level with the real agent and shows it at normal speed, or saves it as a video with a step-by-step review. |
 | `doomai/live.py` | Shows the current agent playing, level after level, in a window. |
 | `doomai/dashboard.py` | The progress page at http://127.0.0.1:8770/: `PYTHONPATH=training uv run python -m doomai.dashboard`. One table of every kind of level, generated and real; click a row for its full story. Opens any run and compares two. Reads `runs/` live and writes nothing. |
+| `doomai/tb.py` | TensorBoard at http://127.0.0.1:6006/#custom_scalars: `PYTHONPATH=training uv run python -m doomai.tb`. The trainer writes no event files, so this makes them from `diag.jsonl` and the validations (in `runs/NAME/tb`) and follows the live run. |
 | `doomai/sysmon.py` | Watches a running trainer's processes: CPU cores, threads, context switches and private memory for the learner, game workers, engines and evaluators, plus free memory and the GPU, every 30 s into `runs/NAME/sysmon.jsonl`. |
 | `doomai/shmobs.py` | Shared-memory blocks the game workers write observations into, so they do not go pickled through the pipes. |
 | `doomai/envs/exithint.py` | For real maps with no level solution: the walking distance to the exit through the keys still needed, read from the map's lines and sectors. Gives the optional `exit_hint` practice reward. |
