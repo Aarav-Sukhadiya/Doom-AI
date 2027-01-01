@@ -86,7 +86,7 @@ def status_part(t: int, hist, difficulty, combat) -> str:
 def reward_options(args) -> dict:
     """The reward terms the flags change (doomai.envs.shaped.REWARD); the penalties are given as positive numbers."""
     out = {"subgoal": args.subgoal, "exit_hint": args.exit_hint}
-    extra = {"shot_hit": args.shot_hit, "shot_miss": -args.shot_miss, "turn_flip": -args.turn_flip, "switch_face": args.switch_reward, "switch_press": args.switch_reward}
+    extra = {"shot_hit": args.shot_hit, "shot_miss": -args.shot_miss, "turn_flip": -args.turn_flip, "switch_face": args.switch_reward, "switch_press": args.switch_reward, "timeout": -args.timeout_penalty}
     if args.hint_switches:
         out["hint_switches"] = 1.0
     return {**out, **{k: v for k, v in extra.items() if v}}
@@ -585,6 +585,7 @@ def main(argv=None) -> None:
     p.add_argument("--shot-miss", type=float, default=0.0, help="penalty for a decision whose shots hurt nothing, as a positive number (try 0.02)")
     p.add_argument("--turn-flip", type=float, default=0.0, help="penalty for turning straight back the other way, as a positive number (try 0.02)")
     p.add_argument("--switch-reward", type=float, default=0.0, help="reward for walking up to the exit switch and facing it, taken back on turning away, and the same again for pressing it (try 1.0)")
+    p.add_argument("--timeout-penalty", type=float, default=0.0, help="cost of running out of time, which then counts as a real end of the game (try 6; dying costs 12). 0 = free: the learner adds the value it expected from there on")
     p.add_argument("--priv-critic", action="store_true", help="the value estimate also sees the true state (way to the next goal, enemies left, time used); training only, the policy never sees it and it is not saved with the playing weights (needs --subgoal)")
     p.add_argument("--near-exit", type=float, default=0.0, help="share of real-map practice games started near the exit (needs --exit-hint; logged as tier 10)")
     p.add_argument("--real-ramp", action="store_true", help="real maps start without monsters, and starts near the exit really near it; one level per kind (whole maps, pool, near the exit) brings back the monsters and moves those starts away, by --combat-step past --real-raise-at exits over --combat-games games (needs --ramp and --exit-hint)")
@@ -606,8 +607,8 @@ def main(argv=None) -> None:
     args = p.parse_args(argv)
     if args.rollout % args.chunk:
         p.error(f"--rollout ({args.rollout}) must be a multiple of --chunk ({args.chunk})")
-    if min(args.shot_hit, args.shot_miss, args.turn_flip, args.switch_reward) < 0:
-        p.error("--shot-hit, --shot-miss, --turn-flip and --switch-reward take positive numbers")
+    if min(args.shot_hit, args.shot_miss, args.turn_flip, args.switch_reward, args.timeout_penalty) < 0:
+        p.error("--shot-hit, --shot-miss, --turn-flip, --switch-reward and --timeout-penalty take positive numbers")
     if not 0 <= args.scatter_share < 1:
         p.error("--scatter-share must be at least 0 and below 1: the other games are what raises each tier's difficulty")
     if not 0 <= args.terrain_share < 1:
@@ -824,6 +825,7 @@ def main(argv=None) -> None:
         t0 = time.time()
         net.eval()
         step_of = [0] * W  # decisions worker w has taken this rollout
+        cuts = 0  # games the tick cap ended this rollout
         sent: list = [None] * W  # the actions worker w is executing
 
         def store(name: str, t_t, e_t, v: torch.Tensor, into: dict | None = None) -> None:
@@ -856,6 +858,7 @@ def main(argv=None) -> None:
                 store(name, t_t, e_t, v)
 
         def collect(w: int) -> int:
+            nonlocal cuts
             results, restarts = workers.recv_step([w])
             lo, hi, t = w * P, (w + 1) * P, step_of[w]
             rewards = np.array([r[1] for r in results], np.float32)
@@ -886,11 +889,12 @@ def main(argv=None) -> None:
             actions = sent[w]
             rays = np.stack([o["rays"] for o in cur_obs[w]]) if args.use_release else None
             cd_next = next_use_cooldown(cd[lo:hi], actions[:, 7] == 1, rays, args.use_release)
-            # A tick-cap cut is not a real end: bootstrap from the value of the observation it cut off,
+            # A tick-cap cut is not a real end (unless --timeout-penalty makes it one): bootstrap from the value of the observation it cut off,
             # using the GRU state, previous action and USE mask that observation would have been decided with.
             boot_np[t, lo:hi] = 0.0
             cut = np.array([i for i, r in enumerate(results) if r[4] is not None], np.int64)
-            if cut.size:
+            cuts += cut.size
+            if cut.size and not args.timeout_penalty:
                 e = torch.from_numpy(lo + cut).to(device)
                 _, v_fin, _ = net(batch([results[i][4] for i in cut]), torch.from_numpy(actions[cut].astype(np.float32)).to(device),
                                   h_state[e], torch.from_numpy((cd_next[cut] == 0).astype(np.float32)).to(device))
@@ -1002,7 +1006,7 @@ def main(argv=None) -> None:
                     "update": update, "time": time.time(), "lr": opt.param_groups[0]["lr"], "ent_coef": ent_coef,
                     "ppo": {k: float(np.mean(v)) for k, v in stats.items() if v}, "ev": None,
                     "adv_raw_std": float(adv.std()), "ret_std": float(ret_norm.std),
-                    "tick_cap_cuts": int(np.count_nonzero(boot_np)),
+                    "tick_cap_cuts": cuts,
                     "head_entropy": dict(zip([n for n, _ in HEADS], diag_heads)),
                     "action_share": {n: np.bincount(choice_np[:, i], minlength=k).tolist() for i, (n, k) in enumerate(HEADS)},
                     "grad_norm": diag_grads, "weight_norm": group_norms(net),

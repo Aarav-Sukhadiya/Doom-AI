@@ -207,7 +207,7 @@ const RULES = [
     ["shot_hit", "Shots that hit", "Each decision whose shots hurt something"]]],
   ["Supplies", [["pickup_weapon", "Weapons", "Each new gun"], ["pickup_ammo", "Ammo", "Each round picked up", r => `up to ×${1 + r.need_boost} when running low`],
     ["pickup_health", "Health", "Each health point picked up", r => `up to ×${1 + r.need_boost / 2} when badly hurt`], ["pickup_armor", "Armor", "Each armor point picked up"]]],
-  ["Penalties", [["death", "Death", "Dying"], ["damage_taken", "Damage taken", "Each health point lost"], ["ammo_used", "Ammo used", "Each round fired"], ["living", "Time passing", "Every decision, about 9 a second"],
+  ["Penalties", [["death", "Death", "Dying"], ["damage_taken", "Damage taken", "Each health point lost"], ["ammo_used", "Ammo used", "Each round fired"], ["timeout", "Running out of time", "The time limit ending the game"], ["living", "Time passing", "Every decision, about 9 a second"],
     ["futile_use", "Useless use", "Trying a locked door without its key"], ["idle_fire", "Idle fire", "Shooting with no enemy in view"], ["cornered", "Cornered", "Each decision boxed in with an enemy in view"],
     ["shot_miss", "Shots that miss", "Each decision whose shots hurt nothing"], ["turn_flip", "Turning back and forth", "Each turn that undoes the one before"]]],
 ];

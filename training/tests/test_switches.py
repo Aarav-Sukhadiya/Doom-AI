@@ -155,7 +155,7 @@ def test_the_game_wrapper_loads_without_the_submission_folder():
 
 
 def test_reward_flag_and_default():
-    off = argparse.Namespace(subgoal=0.05, exit_hint=0.0, shot_hit=0.0, shot_miss=0.0, turn_flip=0.0, switch_reward=0.0, hint_switches=False)
+    off = argparse.Namespace(subgoal=0.05, exit_hint=0.0, shot_hit=0.0, shot_miss=0.0, turn_flip=0.0, switch_reward=0.0, timeout_penalty=0.0, hint_switches=False)
     assert reward_options(off) == {"subgoal": 0.05, "exit_hint": 0.0}
     assert reward_options(argparse.Namespace(**{**vars(off), "switch_reward": 1.0})) == {"subgoal": 0.05, "exit_hint": 0.0, "switch_face": 1.0, "switch_press": 1.0}
 

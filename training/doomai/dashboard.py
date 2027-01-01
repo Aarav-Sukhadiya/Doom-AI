@@ -137,7 +137,8 @@ def reward_rules(args: dict) -> dict:
     ppo.reward_options, which cannot be imported here without PyTorch). The values last changed on 2026-12-05."""
     flags = {"subgoal": args.get("subgoal"), "exit_hint": args.get("exit_hint"), "shot_hit": args.get("shot_hit"),
              "shot_miss": -(args.get("shot_miss") or 0.0), "turn_flip": -(args.get("turn_flip") or 0.0),
-             "switch_face": args.get("switch_reward") or 0.0, "switch_press": args.get("switch_reward") or 0.0}
+             "switch_face": args.get("switch_reward") or 0.0, "switch_press": args.get("switch_reward") or 0.0,
+             "timeout": -(args.get("timeout_penalty") or 0.0)}
     pool = args.get("pool_exit_hint") if args.get("pool_share") else None
     return {**REWARD, **{k: v for k, v in flags.items() if v}, "pool_exit_hint": pool}
 

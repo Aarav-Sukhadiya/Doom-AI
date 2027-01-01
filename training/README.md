@@ -74,6 +74,9 @@ levels without monsters but only 6% of real maps without monsters):
 up to the exit switch and facing it (taken back on turning away) and again for pressing it. `--init RUN/latest.pt` accepts the input on an older run;
 give `--start-combat` the run's enemy levels then, since `--init` keeps only the sizes.
 
+`--timeout-penalty 6` makes running out of time a real end of the game that costs 6 points. Without it a time-out costs nothing: the learner adds the
+value it expected from the last observation on. Keep it below the 12 points of dying.
+
 `--auto-mix` moves practice off tiers already won over 90% of the time, and `--enemy-kind` adds the exact kind of each
 visible enemy as an input (`--init` accepts it on an older run). Background validation plays
 `--eval-per-tier 40` levels per tier and prints its margin of error.

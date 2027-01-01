@@ -57,6 +57,7 @@ REWARD = {
     "switch_face": 0.0,  # --switch-reward: standing at the exit switch and facing it (doomai.envs.switches.facing); only its change pays
     "switch_press": 0.0,  # --switch-reward: leaving the level by pressing its exit switch
     "living": -0.001,
+    "timeout": 0.0,  # --timeout-penalty: the tick cap ending the game
     "subgoal": 0.0,
     "subgoal_exit_boost": 2.0,
     "exit_hint": 0.0,  # real maps: reward per 64 units closer to an exit along the map (doomai.envs.exithint)
@@ -563,6 +564,8 @@ class ShapedDoomEnv(DoomEnv):
             terms["switch_press"] = cfg["switch_press"] * at_exit
         if st["dead"]:
             terms["death"] = cfg["death"] + cfg["death_early"] * left
+        if truncated and not terminated:
+            terms["timeout"] = cfg["timeout"]
 
         d = self._diag
         act = np.asarray(action)
