@@ -99,6 +99,24 @@ def validations(run: str, old_tiers: bool) -> list[dict]:
     return sorted(out, key=lambda v: v["update"])
 
 
+def games_played(run: str, last: dict, args: dict, restarts: int) -> dict | None:
+    """How many games the run has finished: counted by the trainer, in all and per kind of level. Runs from before the count
+    get an estimate while their levels are on disk: every level has a number, per worker, and is played twice."""
+    if "games_played" in last:
+        by = last["games_played"]
+        return {"total": sum(by.values()), "by": by, "since": last.get("games_since", 0), "about": False}
+    if args.get("resume") or restarts:  # the numbers started again
+        return None
+    newest: dict[str, int] = {}
+    for f in (RUNS / run / "levels").glob("w*_e*_*.wad"):
+        m = re.fullmatch(r"w(\d+)_e\d+_(\d+)\.wad", f.name)
+        if m:
+            newest[m[1]] = max(newest.get(m[1], 0), int(m[2]))
+    unplayed = 2 * (args.get("envs_per_worker") or 0)  # the levels being played and the next ones, built ahead
+    total = sum(2 * max(0, n - unplayed) for n in newest.values())
+    return {"total": round(total, -2), "by": None, "since": 0, "about": True} if total >= 100 else None
+
+
 def reward_rules(args: dict) -> dict:
     """What each thing pays in this run: the values in doomai.envs.shaped with the run's flags on top (the same ones as
     ppo.reward_options, which cannot be imported here without PyTorch). The values last changed on 2026-12-05."""
@@ -153,7 +171,7 @@ def run_data(run: str) -> dict:
                "random": {h: [r.get("head_entropy", {}).get(h) and r["head_entropy"][h] / top for r in rows] for h, top in HEAD_MAX.items()},
                "move": {"forward": share("move", 1), "still": share("move", 0), "back": share("move", 2)}}
     return {"run": run, "update": last["update"], "updates": [r["update"] for r in rows], "kinds": kinds, "learner": learner,
-            "validations": validations(run, old_tiers), "log": log, "min_games": MIN_GAMES, "reward": reward_rules(args),
+            "validations": validations(run, old_tiers), "log": log, "min_games": MIN_GAMES, "played": games_played(run, last, args, log.get("restarts", 0)), "reward": reward_rules(args),
             "args": {k: args.get(k) for k in ("hours", "ramp", "combat_raise_at", "combat_step", "combat_games", "unlock_at")}}
 
 

@@ -37,7 +37,7 @@ select { height: 34px; max-width: min(340px, 62vw); padding: 0 8px; background: 
 #status { margin-left: auto; }
 #error { color: var(--err); margin-bottom: 12px; }
 
-.figures { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); background: var(--panel); border: 1px solid var(--rule); border-radius: var(--r); margin-bottom: 16px; }
+.figures { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); background: var(--panel); border: 1px solid var(--rule); border-radius: var(--r); margin-bottom: 16px; }
 .figures > div { padding: 12px 16px; border-left: 1px solid var(--rule); }
 .figures > div:first-child { border-left: 0; }
 .figures dt { color: var(--ink-2); font-size: 13px; }
@@ -318,8 +318,10 @@ function renderTop() {
   const [gen, real] = GROUPS.map(([, ids]) => pooled(A, ids)), left = live && A.args.hours ? A.args.hours * 60 - L.minutes : null;
   $("status").textContent = (live ? "Training now" : "Not training") + (ok(L.age) ? `, last progress ${since(L.age)}` : "");
   const when = left == null ? null : new Date(Date.now() - L.age * 1e3 + left * 6e4);
+  const P = A.played;
   const figs = [
     ["Update", ok(L.update) ? Math.max(L.update, A.update || 0) : A.update ?? "–", L.steps ? `${(L.steps / 1e6).toFixed(1)} million decisions` : ""],
+    ["Games played", P ? P.total.toLocaleString("en") : "–", !P ? "not counted in this run" : P.about ? "estimate, without real maps" : P.since ? `since update ${P.since}` : "all levels, whole run"],
     ["Validation score", v1 ? num(v1.score) + (v1.max ? ` of ${v1.max}` : "") : "–", v1 ? `±${num(v1.noise)} at update ${v1.update}${v0 ? `, was ${num(v0.score)}` : ""}` : "first one comes at update 500"],
     ["Generated levels finished", gen ? pct(gen.exit) : "–", gen ? `${pct(gen.dead)} died, last ${gen.n} games` : "none played"],
     ["Real maps finished", real ? pct(real.exit) : "–", real ? `${pct(real.dead)} died, last ${real.n} games` : "none played"],
@@ -330,16 +332,17 @@ function renderTop() {
 }
 
 function renderLevels() {
+  const by = A.played && A.played.by, count = ids => ids.reduce((a, t) => a + (by[t] || 0), 0).toLocaleString("en");
   const ramp = Object.values(A.kinds).some(k => k.size), v = A.validations[A.validations.length - 1];
   $("refkey").hidden = !R; if (R) $("refkey").lastChild.textContent = `Exit rate of ${R.run}`;
   $("head").innerHTML = `<tr><th>Level</th>${ramp ? `<th class="l opt" title="How large the levels are and how many enemies they have: 0 smallest and empty, 1 full">Size, enemies</th>` : ""}
     <th class="l opt" style="width:20%">Exit rate so far</th><th>Exit now</th>${R ? `<th title="Percentage points above or below ${esc(R.run)} at the same update">Compared</th>` : ""}
-    <th class="l" style="width:20%">How games end</th><th class="opt more">Died</th><th class="val" title="Exit rate in the newest validation: new levels at full size with every enemy">Validation</th><th class="opt more" title="Games behind these rates, at most the last 100">Games</th></tr>`;
+    <th class="l" style="width:20%">How games end</th><th class="opt more">Died</th><th class="val" title="Exit rate in the newest validation: new levels at full size with every enemy">Validation</th><th class="opt more" title="${by ? "Games played so far; the rates are over the last 100 of them" : "Games behind these rates, at most the last 100"}">${by ? "Games played" : "Games"}</th></tr>`;
   let h = row("all", "Whole run", "scores and validation", null, null);
   for (const [name, ids] of GROUPS) {
     const here = ids.filter(t => A.kinds[t]), p = pooled(A, ids);
     if (!here.length) continue;
-    h += `<tr class="group"><td>${name}</td>${ramp ? '<td class="opt"></td>' : ""}<td class="opt"></td><td>${p ? pct(p.exit) : ""}</td>${R ? "<td></td>" : ""}<td></td><td class="opt more">${p ? pct(p.dead) : ""}</td><td></td><td class="opt more">${p ? p.n : ""}</td></tr>`;
+    h += `<tr class="group"><td>${name}</td>${ramp ? '<td class="opt"></td>' : ""}<td class="opt"></td><td>${p ? pct(p.exit) : ""}</td>${R ? "<td></td>" : ""}<td></td><td class="opt more">${p ? pct(p.dead) : ""}</td><td></td><td class="opt more">${by ? count(ids) : p ? p.n : ""}</td></tr>`;
     for (const t of here) h += row(t, KINDS[t][0], KINDS[t][1], A.kinds[t], v && v.kinds[t]);
   }
   $("rows").innerHTML = h; $("rows").parentNode.className = R ? "cmp" : "";
@@ -357,7 +360,7 @@ function renderLevels() {
       <td class="opt">${chart("spark", A.updates, [...refLine(R && R.kinds[t] && R.kinds[t].trend.exit), {name: "Exit", ys: k.trend.exit, c: "--exit"}], {y0: 0, y1: 1, x1: A.update, fmt: pct, name: `${name} exit rate over the run`})}</td>
       <td class="x">${s ? pct(s.exit) : "–"}</td>${R ? `<td>${diff == null ? "–" : diff > 0 ? "+" + diff : diff < 0 ? "−" + -diff : "0"}</td>` : ""}
       <td>${s ? ends(s, name) : ""}</td><td class="opt more">${s ? pct(s.dead) : "–"}</td><td class="val" title="${val ? `${val.n} levels at update ${v.update}` : "Not part of validation"}">${val ? val.n < 10 ? `${Math.round(val.exit * val.n)} of ${val.n}` : pct(val.exit) : "–"}</td>
-      <td class="opt more">${s ? s.games : 0}</td></tr>`;
+      <td class="opt more">${by ? count([t]) : s ? s.games : 0}</td></tr>`;
   }
 }
 
@@ -382,7 +385,7 @@ function renderDetail() {
   const part = (n, b, g) => `<span>${esc(n)}</span>${ends(b, n)}<span>${pct(b.exit)} exit</span><span>${pct(b.dead)} died</span><span class="soft">${g} games</span>`;
   const whole = b => ({...b, timeout: Math.max(0, 1 - b.exit - b.dead)});
   const parts = [...Object.entries(s.by_skill || {}).sort().map(([x, b]) => part(`Skill ${Math.round(+x)}`, whole(b), b.games)), ...Object.entries(s.by_pack || {}).sort().map(([x, b]) => part(x, whole(b), b.games))];
-  h += `<section><h3>The latest ${s.games} games</h3><div class="split">${part("All", s, s.games)}${parts.join("")}</div></section><section class="pair"><div><h3>In an average game</h3><div class="facts">`;
+  h += `<section><h3>The latest ${s.games} games${A.played && A.played.by ? ` of ${(A.played.by[state.level] || 0).toLocaleString("en")} played` : ""}</h3><div class="split">${part("All", s, s.games)}${parts.join("")}</div></section><section class="pair"><div><h3>In an average game</h3><div class="facts">`;
   for (const [key, label, d, x, unit = ""] of FACTS) if (ok(s[key])) {
     const was = refAt(t, key);
     h += `<span>${label}</span>${chart("spark", A.updates, [{name: label, ys: k.trend[key].map(v => ok(v) ? v * x : null), c: "--plot"}], {y0: key === "return" ? undefined : 0, x1: A.update, fmt: v => num(v, d) + unit, name: label})}<span ${ok(was) ? `title="${esc(R.run)}: ${num(was * x, d)}${unit}"` : ""}>${num(s[key] * x, d)}${unit}</span>`;

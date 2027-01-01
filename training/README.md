@@ -49,8 +49,8 @@ uv run pytest training/tests
 ```
 
 `--ramp` is the curriculum: every tier starts small and without enemies, grows to full size with few of them as it wins, and then gets the
-rest. A tier opens once the one before it is at full size (`--unlock-at`), and practice moves from the easy tiers to the hard ones and
-then to real maps, easiest first. Without it levels stay at `--start-difficulty`.
+rest. A tier opens once all those before it are at full size (`--unlock-at`; `--open-first 3` starts with three open), and practice moves from the easy tiers to the hard ones and
+then to real maps, easiest first (`--real-after-tier 5`: none before tier 5 is open). Without it levels stay at `--start-difficulty`.
 
 Large real maps (see ARCHITECTURE.md section 3): `--coarse-map --memo --clock --ent-vel` add inputs
 (start from an older run with `--init`, which accepts the new branches as missing); `--exit-hint 0.25` pays for

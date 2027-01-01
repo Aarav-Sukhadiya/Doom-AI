@@ -54,6 +54,21 @@ def test_validations_carry_the_scale_and_the_way_covered(runs):
     assert v["max"] == 10 and v["kinds"][str(dd.PACKS)] == {"exit": 0.0, "dead": 0.8, "route": 0.2, "n": 28}
 
 
+def test_games_played_are_counted_or_estimated(runs):
+    _run(runs, "a", [10])
+    assert dd.run_data("a")["played"] is None  # an old run without its levels
+    (runs / "a" / "levels").mkdir()
+    for name in ("w0_e0_390.wad", "w0_e1_416.wad", "w1_e0_316.wad", "w1_e0_thin.wad"):
+        (runs / "a" / "levels" / name).touch()
+    (runs / "a" / "args.json").write_text(json.dumps({"envs_per_worker": 8}))
+    assert dd.run_data("a")["played"] == {"total": 1400, "by": None, "since": 0, "about": True}  # 2 x (400 + 300)
+    (runs / "a" / "args.json").write_text(json.dumps({"envs_per_worker": 8, "resume": "latest.pt"}))
+    assert dd.run_data("a")["played"] is None
+    with open(runs / "a" / "diag.jsonl", "a") as f:
+        f.write(json.dumps({"update": 20, "ppo": {}, "tiers": {}, "games_played": {"1": 12345, "8": 7}, "games_since": 15}) + "\n")
+    assert dd.run_data("a")["played"] == {"total": 12352, "by": {"1": 12345, "8": 7}, "since": 15, "about": False}
+
+
 def test_reward_rules_follow_the_runs_flags(runs):
     args = {"subgoal": 0.05, "exit_hint": 0.25, "shot_miss": 0.01, "pool_share": 0.15, "pool_exit_hint": 0.05}
     rules = dd.reward_rules(args)

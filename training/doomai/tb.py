@@ -42,6 +42,8 @@ LAYOUT = {
         "Practice exit rate, real maps (8 Freedoom, 9 community, 10 near exit, 11-14 pool)": [REAL + r"/exit$"],
         "Level size per tier (1 = full)": [r"curriculum/difficulty_t\d"],
         "Enemy level per tier (1 = all)": [r"curriculum/combat_t\d"],
+        "Games played so far, all levels": [r"games/total$"],
+        "Games played so far, per kind of level": [r"games/tier\d+$"],
     },
     "2 How it plays": {f"{name}, {where}": [tiers + "/" + key + "$"] for name, key in (("Deaths per game", "dead"), ("Areas visited", "sectors"), ("Kills", "kills"), ("Keys", "keys"))
                        for where, tiers in (("generated levels", GENERATED), ("real maps", REAL))},
@@ -59,6 +61,8 @@ def scalars(row: dict) -> dict[str, float]:
     out.update({f"heads/entropy_{k}": v for k, v in row.get("head_entropy", {}).items()})
     for name in ("difficulty", "combat"):
         out.update({f"curriculum/{name}_t{i + 1}": v for i, v in enumerate(row.get(name) or [])})
+    if "games_played" in row:
+        out.update({"games/total": sum(row["games_played"].values()), **{f"games/tier{t}": n for t, n in row["games_played"].items()}})
     for t, s in row.get("tiers", {}).items():
         out.update({f"tier{t}/{k}": v for k, v in s.items()})
         out.update({f"terms_t{t}/{k}": v for k, v in (s.get("terms") or {}).items()})

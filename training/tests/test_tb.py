@@ -29,6 +29,8 @@ def test_feed_follows_a_run_through_a_resume(tmp_path):
     assert _points(tmp_path, "tier9/exit") == [(10, 0.1), (20, 0.6)]
     assert _points(tmp_path, "terms_t9/kill")[0] == (10, 2.0) and _points(tmp_path, "eval/tier1_exit") == [(500, 0.7)]
     assert "ppo/explained_variance" not in tb.scalars(json.loads(_row(10, 0.1)))
+    counted = tb.scalars({"games_played": {"1": 500, "8": 7}})
+    assert counted["games/total"] == 507 and counted["games/tier8"] == 7
     tb.Feed(tmp_path)  # a restart replaces its own file
     assert len(list((tmp_path / "tb").iterdir())) == 1
 

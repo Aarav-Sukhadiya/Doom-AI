@@ -97,8 +97,9 @@ applies). `runs/NAME/tier_weights.json` changes the tier mix while it runs (igno
   behaviour off by default while a run is going.
 - `--priv-critic` checkpoints keep the critic under `"critic"` in `latest.pt`; `--resume` can switch it on or off. `--init` restores
   only the layout difficulty: with `--ramp` give `--start-combat` too, or full-size tiers start again without enemies. Tiers below full size always keep few (0.2 or less).
-- `--ramp` opens a tier only once the one before it is at full size (`--unlock-at`, default 1.0). A tier that stalls below 75% exits keeps the later
+- `--ramp` opens a tier only once all tiers before it are at full size (`--unlock-at`, default 1.0; `--open-first N` starts with N open). A tier that stalls below 75% exits keeps the later
   ones shut: the log line `tiers open for practice` shows it; resume with a lower `--unlock-at` to open them anyway.
+  With `--real-after-tier 5` such a stall also keeps every real map out of practice; validation plays them all the same.
 - Eleven trainer flags were removed on 2027-01-01, and the trainer refuses them: leave them out when copying an older run's `args.json`.
   `--explore-first` and `--sync-levels` are now part of `--ramp`; `--raise-at`, `--explore-raise-at`, `--tier-weights`, `--hard-share`,
   `--teleport`, `--shipped-score` (`autoship` keeps its own), `--no-tensorboard`, `--pipe-obs` and `--no-cuda-graphs` are gone. Without
