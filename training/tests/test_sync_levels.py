@@ -44,6 +44,11 @@ def test_only_enough_games_at_the_current_size_and_enemies_count():
     assert step(games(100, 1.0, 0.2), 1.0, 0.3) == (1.0, 0.3)
 
 
+
+def test_a_losing_tier_is_never_given_enemies_and_odd_sizes_can_rise():
+    assert step(games(0, 1.0, 0.0), 1.0, 0.0) == (0.95, 0.0)  # full size from --init, still without enemies
+    assert step(games(100, 0.33, 0.2), 0.333, 0.2) == (0.43, 0.2)  # --start-difficulty 0.333: workers report 0.33
+
 def test_tiers_open_in_order_and_stay_open():
     every = [1, 2, 3, 4, 5, 6, 7]
     assert open_tiers(every, [0.0] * 7, 1.0) == [1] and open_tiers(every, [0.9] + [0.0] * 6, 1.0) == [1]

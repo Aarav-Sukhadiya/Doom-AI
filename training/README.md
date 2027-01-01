@@ -8,7 +8,8 @@ here; the network code it shares with training lives in `submission/` and traini
 | File | What it does |
 | --- | --- |
 | `doomai/maps/grid.py` | Turns a small text drawing of a level into a real DOOM map (UDMF), with doors, coloured locked doors, keys, enemies, items, exits, lifts, teleporters and remote switches with gates. |
-| `doomai/maps/generate.py` | Makes random levels in four tiers: combat rooms, multi-room levels with doors, one key and lock, two keys and locks. Every level is solved by a search before it is used, and seeds are split 80/10/10 into practice, validation and locked test levels. |
+| `doomai/maps/ladder.py` | Makes today's seven tiers of random level, from a few plain rooms (1) to levels with the size, monsters and features of a real map (7). |
+| `doomai/maps/generate.py` | The way in to random levels (`generate`), the tiers used until 2027-01-01 (`generate_classic`) and the shared tools. Every level is solved by a search before it is used, and seeds are split 80/10/10 into practice, validation and locked test levels. |
 | `doomai/maps/scatter.py` | A second style of random level, for practice and testing: scattered rooms joined by corridors that form loops, each room with its own light, heights and textures. |
 | `doomai/maps/walker.py` | A scripted walker used only by the tests, to prove generated levels can be finished in the real game. |
 | `doomai/envs/shaped.py` | The official environment plus our practice rewards: exit, keys, doors, new areas and ground, kills, pickups, dodging fireballs, and costs for damage, dying, wasted ammo and pressing USE on a door it has no key for. These rewards exist only in training. |
@@ -41,7 +42,7 @@ uv sync --group train
 PYTHONPATH=training uv run python -m doomai.train --run myrun --slots --crumbs --map --weapon --space \
     --fire-mask --weapon-mask --use-release --true-pose --tiers 1 2 3 4 5 6 7 --ramp --auto-mix --freedoom-share 0.2 \
     --exit-hint 0.25 --subgoal 0.05 --hours 6
-PYTHONPATH=training uv run python -m doomai.autoship --run myrun --shipped-score 11.4
+PYTHONPATH=training uv run python -m doomai.autoship --run myrun --shipped-score S   # the shipped agent's own score from doomai.evaluate, on today's 0 to 10 scale
 PYTHONPATH=training uv run python -m doomai.spec_test --weights runs/myrun/model_u400.pt
 PYTHONPATH=training uv run python -m doomai.final_pick runs/myrun/model_u400.pt runs/myrun/model_u600.pt
 uv run pytest training/tests

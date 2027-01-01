@@ -186,7 +186,7 @@ def ramp_step(hist, i: int, difficulty, combat, raise_at: float, step: float, ga
     """--ramp: tier i + 1 grows to full size with few enemies, and only then gets the rest of them. Up by `step` past raise_at exits,
     down by 0.05 the same way below 15%, judged on `games` games built at the current levels. Changes both levels in place."""
     size, enemies = difficulty[i], combat[i]
-    current = [s for s in hist if abs(s["size"] - size) < 1e-6 and abs(s["combat"] - enemies) < 1e-6]
+    current = [s for s in hist if abs(s["size"] - size) < 0.01 and abs(s["combat"] - enemies) < 0.01]  # the workers report two decimals
     if len(current) < games:
         return None
     rate = float(np.mean([s["exit"] for s in current]))
@@ -198,7 +198,7 @@ def ramp_step(hist, i: int, difficulty, combat, raise_at: float, step: float, ga
         enemies = max(FEW, round(enemies - 0.05, 2))
     elif rate < 0.15 and size > 0.0:
         size = max(0.0, round(size - 0.05, 2))
-        enemies = min(FEW, size)
+        enemies = min(enemies, FEW, size)  # never more than it had
     else:
         return None
     difficulty[i], combat[i] = size, enemies
