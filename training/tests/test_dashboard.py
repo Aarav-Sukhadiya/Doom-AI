@@ -69,6 +69,17 @@ def test_games_played_are_counted_or_estimated(runs):
     assert dd.run_data("a")["played"] == {"total": 12352, "by": {"1": 12345, "8": 7}, "since": 15, "about": False}
 
 
+def test_practice_mix_covers_only_the_latest_updates():
+    def row(update, since=0, **games):
+        return {"update": update, "games_since": since, "games_played": {k[1:]: n for k, n in games.items()}}
+
+    rows = [row(10, t1=500), row(100, t1=900), row(110, t1=910), row(200, t1=960, t8=40)]
+    assert dd.practice_mix(rows) == {"by": {"1": 0.6, "8": 0.4}, "games": 100, "updates": 100}
+    assert dd.practice_mix(rows[:1]) == {"by": {"1": 1.0}, "games": 500, "updates": 10}  # a young run: all of it
+    assert dd.practice_mix([*rows, row(310, since=250, t1=30, t8=10)]) == {"by": {"1": 0.75, "8": 0.25}, "games": 40, "updates": 60}
+    assert dd.practice_mix([{"update": 10}]) is None
+
+
 def test_reward_rules_follow_the_runs_flags(runs):
     args = {"subgoal": 0.05, "exit_hint": 0.25, "shot_miss": 0.01, "pool_share": 0.15, "pool_exit_hint": 0.05}
     rules = dd.reward_rules(args)

@@ -27,6 +27,7 @@ PAGE = Path(__file__).with_name("dashboard.html")
 LINE = re.compile(r"\[\s*([\d.]+) min\] update (\d+) steps (\d+)\s+(\d+)/s")
 SCORE = re.compile(r"validation score at update (\d+)")
 MAX_ROWS = 300  # points per line; a long run is thinned to this, the newest row always kept
+MIX_UPDATES = 100  # the practice mix is measured over this many updates
 MIN_GAMES = 10  # a rate over fewer games is left out of the trends: 2 exits in 4 games is not 50%
 TRENDS = ("exit", "dead", "timeout", "sectors", "kills", "keys", "doors_opened", "steps", "since_progress", "end_health", "dealt", "taken",
           "better_pickups", "return")
@@ -117,6 +118,20 @@ def games_played(run: str, last: dict, args: dict, restarts: int) -> dict | None
     return {"total": round(total, -2), "by": None, "since": 0, "about": True} if total >= 100 else None
 
 
+def practice_mix(rows: list[dict]) -> dict | None:
+    """Each kind of level's share of the games finished over the last MIX_UPDATES updates; None in runs from before games were counted."""
+    last = rows[-1]
+    if "games_played" not in last:
+        return None
+    since = last.get("games_since", 0)
+    base = next((r for r in reversed(rows) if r["update"] <= last["update"] - MIX_UPDATES), {})
+    if "games_played" not in base or base.get("games_since", 0) != since:  # the count started after that row
+        base = {"update": since, "games_played": {}}
+    games = {t: n - base["games_played"].get(t, 0) for t, n in last["games_played"].items()}
+    total = sum(games.values())
+    return {"by": {t: n / total for t, n in games.items()}, "games": total, "updates": last["update"] - base["update"]} if total > 0 else None
+
+
 def reward_rules(args: dict) -> dict:
     """What each thing pays in this run: the values in doomai.envs.shaped with the run's flags on top (the same ones as
     ppo.reward_options, which cannot be imported here without PyTorch). The values last changed on 2026-12-05."""
@@ -172,7 +187,7 @@ def run_data(run: str) -> dict:
                "random": {h: [r.get("head_entropy", {}).get(h) and r["head_entropy"][h] / top for r in rows] for h, top in HEAD_MAX.items()},
                "move": {"forward": share("move", 1), "still": share("move", 0), "back": share("move", 2)}}
     return {"run": run, "update": last["update"], "updates": [r["update"] for r in rows], "kinds": kinds, "learner": learner,
-            "validations": validations(run, old_tiers), "log": log, "min_games": MIN_GAMES, "played": games_played(run, last, args, log.get("restarts", 0)), "reward": reward_rules(args),
+            "validations": validations(run, old_tiers), "log": log, "min_games": MIN_GAMES, "played": games_played(run, last, args, log.get("restarts", 0)), "mix": practice_mix(every), "reward": reward_rules(args),
             "args": {k: args.get(k) for k in ("hours", "ramp", "combat_raise_at", "combat_step", "combat_games", "unlock_at")}}
 
 
