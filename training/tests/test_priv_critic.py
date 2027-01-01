@@ -338,13 +338,13 @@ def test_a_resumed_run_can_switch_it_on_or_off_and_loses_nothing(tmp_path, capsy
              "--ramp", "--eval-every", "0", "--save-every", "1", "--epochs", "1"]
     main([*flags, *(["--priv-critic"] if before else []), "--max-updates", "1"])
     ck = torch.load(run / "latest.pt", weights_only=False)
-    ck.update(combat=[0.7] * 7, difficulty=[0.7] * 7)
+    ck.update(combat=[0.7] * 7, difficulty=[1.0] * 7)
     torch.save(ck, run / "latest.pt")
     capsys.readouterr()
     main([*flags, *(["--priv-critic"] if after else []), "--max-updates", "2", "--resume", str(run / "latest.pt")])
     now = torch.load(run / "latest.pt", weights_only=False)
     assert bool(now["critic"]) == after and now["update"] == 2 and now["steps"] == 64
-    assert now["combat"] == now["difficulty"] == [0.7] * 7
+    assert now["combat"] == [0.7] * 7 and now["difficulty"] == [1.0] * 7
     playing = len(list(DoomNet().parameters()))
     steps = {k: int(v["step"]) for k, v in now["optimizer"]["state"].items()}
     assert {v for k, v in steps.items() if k < playing} == {2} and {v for k, v in steps.items() if k >= playing} == ({1} if after else set())

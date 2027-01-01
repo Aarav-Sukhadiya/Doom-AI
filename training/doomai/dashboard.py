@@ -154,7 +154,7 @@ def run_data(run: str) -> dict:
                "move": {"forward": share("move", 1), "still": share("move", 0), "back": share("move", 2)}}
     return {"run": run, "update": last["update"], "updates": [r["update"] for r in rows], "kinds": kinds, "learner": learner,
             "validations": validations(run, old_tiers), "log": log, "min_games": MIN_GAMES, "reward": reward_rules(args),
-            "args": {k: args.get(k) for k in ("hours", "ramp", "combat_raise_at", "combat_step", "combat_games")}}
+            "args": {k: args.get(k) for k in ("hours", "ramp", "combat_raise_at", "combat_step", "combat_games", "unlock_at")}}
 
 
 def clean(x):

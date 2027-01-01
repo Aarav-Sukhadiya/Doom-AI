@@ -126,3 +126,21 @@ def test_a_scripted_walker_finishes_in_the_engine(tier, seed, tmp_path):
     env.close()
     assert result["exit_reached"], (tier, seed, level.mechanics, result)
     assert tier == 1 or env.episode_terms["subgoal"] > 0
+
+
+KIND = {"lift", "ledge", "gate", "pool"}
+
+
+@pytest.mark.parametrize("size, known", [(0.0, ["lift"]), (0.3, ["lift", "ledge"]), (0.6, ["lift", "ledge", "gate"]), (0.9, ["lift", "ledge", "gate", "pool"])])
+def test_tier_4_brings_its_features_in_one_at_a_time(size, known):
+    levels = [generate(4, s, size) for s in range(40)]
+    found = [KIND & set(lv.mechanics.split(",")) for lv in levels]
+    assert set().union(*found) == set(known)
+    assert np.mean([known[-1] in f for f in found]) >= 0.5  # the newest one is there to be practised
+    if "pool" not in known:
+        assert not any(f"special = {DAMAGE_FLOOR};" in compile_grid(lv.grid, looks=lv.looks) for lv in levels)
+
+
+def test_tier_5_mixes_few_features_while_it_is_small():
+    most = [max(len(KIND & set(generate(5, s, size).mechanics.split(","))) for s in range(30)) for size in (0.0, 0.3, 0.6, 1.0)]
+    assert most[0] == 1 and most[1] == 2 and most[2] == 3 and most[3] == 4

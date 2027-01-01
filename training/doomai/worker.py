@@ -171,7 +171,8 @@ def worker_main(remote, worker_id: int, envs_per_worker: int, difficulty, weight
             return env, FREEDOOM_TIER if wad.startswith(vz_dir) else PACK_TIER
         w = np.array(weights[:], np.float64)
         tier = int(build_rng.choice(TIER_COUNT, p=w / w.sum())) + 1
-        d = float(np.clip(difficulty[tier - 1] + build_rng.normal(0, 0.1), 0.0, 1.0))
+        size = round(float(difficulty[tier - 1]), 2)  # the tier's level; d varies around it
+        d = float(np.clip(size + build_rng.normal(0, 0.1), 0.0, 1.0))
         # --ramp: the tier's combat level sets the enemies. None = normal enemies.
         c = None if combat is None else round(float(combat[tier - 1]), 2)
         ammo = int(practice.get("gauntlet_ammo", 0)) if tier in GAUNTLET_TIERS else 0
@@ -185,7 +186,7 @@ def worker_main(remote, worker_id: int, envs_per_worker: int, difficulty, weight
             level = generate(tier, int(build_rng.choice(train_seeds)), difficulty=round(d, 2), extra_ammo=ammo, combat=c)
         env = ShapedDoomEnv(write_level(i, level), "MAP01", episode_ticks=level.episode_ticks, reward=reward_cfg, subgoal_grid=level.grid,
                             subgoal_heights=(level.looks or {}).get("heights"))
-        env.meta = {"difficulty": round(d, 2), "combat": 1.0 if c is None else c, **contents(level.grid), "level_doors": float(level.grid.count("D")),
+        env.meta = {"difficulty": round(d, 2), "size": size, "combat": 1.0 if c is None else c, **contents(level.grid), "level_doors": float(level.grid.count("D")),
                     "level_steps": float(level.shortest_steps), "switch_exit": float(level.exit_kind == "switch"), "mechanics": float(bool(level.mechanics))}
         if scatter or terrain:
             env.meta["scatter_tier"] = float(tier)

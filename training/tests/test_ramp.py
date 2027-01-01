@@ -29,7 +29,7 @@ def test_practice_moves_from_the_easy_tiers_to_the_hard_ones():
 
 def test_progress_is_the_mean_level_of_the_practised_tiers():
     assert ramp_progress(ALL, [0.0] * 7, [0.0] * 7) == 0.0
-    assert ramp_progress([1, 2], [1.0, 1.0, 0, 0, 0, 0, 0], [1.0, 0.0, 0, 0, 0, 0, 0]) == 0.5  # full size without enemies is not there yet
+    assert ramp_progress([1, 2], [1.0, 1.0, 0, 0, 0, 0, 0], [1.0, 0.0, 0, 0, 0, 0, 0]) == 0.75  # full size without enemies is not there yet
     assert [ramp_real(p) for p in (0.0, 0.2, 0.5, 0.8, 1.0)] == pytest.approx([0, 0, 0.5, 1, 1])
 
 

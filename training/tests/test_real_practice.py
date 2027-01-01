@@ -262,7 +262,7 @@ def test_the_trainer_raises_a_kind_when_it_wins_and_keeps_the_levels_on_resume(t
     ck["difficulty"] = ck["combat"] = [1.0] * 7
     ck["real_level"] = [0.3, 0.1, 0.2]
     torch.save(ck, run / "latest.pt")
-    won = [{"start": 1.0, "exit": 1.0, "combat": 0.2}] * 100
+    won = [{"start": 1.0, "exit": 1.0, "combat": 0.2, "size": 1.0}] * 100
     settled = ppo.settled_games
     monkeypatch.setattr(ppo, "settled_games", lambda games, *a, **k: won if isinstance(games, ppo.deque) and k == {} and a[1] == 2 and games is not None else settled(games, *a, **k))
     main(["--run", str(run), *FLAGS, "--max-updates", "3", "--resume", str(run / "latest.pt")])

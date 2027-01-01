@@ -376,7 +376,7 @@ function renderDetail() {
     const same = k.size.every((v, i) => v === k.enemies[i]), a = A.args;
     h += `<section><h3>${same ? "Level size and enemies" : "Level size (solid) and enemies (dashed)"}</h3>` + chart("", A.updates, [{name: same ? "Size and enemies" : "Size", ys: k.size, c: "--plot"}, ...(same ? [] : [{name: "Enemies", ys: k.enemies, c: "--plot", dash: true}])],
       {y0: 0, y1: 1, x1: A.update, fmt: v => num(v), axis: true, step: true, name: `${name}: size and enemy level by update`}, "height:90px") +
-      (a.ramp && a.combat_step ? `<p class="soft">Both rise by ${a.combat_step} once ${a.combat_games} games reach ${pct(a.combat_raise_at)} exits. 1 is full size with every enemy.</p>` : "") + `</section>`;
+      (a.ramp && a.combat_step ? `<p class="soft">${ok(a.unlock_at) ? "Size rises first, with few enemies; the rest of them come at full size. Each step is" : "Both rise by"} ${a.combat_step} once ${a.combat_games} games reach ${pct(a.combat_raise_at)} exits. 1 is full size with every enemy.</p>` : "") + `</section>`;
   }
   if (!s) { $("detail").innerHTML = h + `<section class="soft">No games of this kind in the newest diagnostics.</section>`; return; }
   const part = (n, b, g) => `<span>${esc(n)}</span>${ends(b, n)}<span>${pct(b.exit)} exit</span><span>${pct(b.dead)} died</span><span class="soft">${g} games</span>`;

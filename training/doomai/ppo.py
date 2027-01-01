@@ -156,7 +156,7 @@ def tier_wait(tier: int, T: int, headroom: float = 1.25) -> float:
 
 
 def sync_step(hist, i: int, difficulty, combat, raise_at: float, step: float, games: int) -> str | None:
-    """--ramp: tier i + 1 has one level that sets both its layout size and its enemies. Up by `step` past
+    """--real-ramp: a kind of real map has one level (pass the same array twice). Up by `step` past
     raise_at exits, down by 0.05 below 15%, judged on `games` games at the current level: games
     already running when it rose finish later at the old, easier one. Changes both in place."""
     level = combat[i]
@@ -174,6 +174,47 @@ def sync_step(hist, i: int, difficulty, combat, raise_at: float, step: float, ga
     return f"layout and combat -> {level:g} (exit {rate:.2f})"
 
 
+FEW = 0.2  # the enemy level a tier keeps while it grows
+
+
+def on_ramp(size: float, enemies: float) -> tuple[float, float]:
+    """The nearest place on a tier's way up, for levels from flags or an older checkpoint: below full size there are few enemies."""
+    return (size, enemies) if size >= 1.0 else (size, min(FEW, size))
+
+
+def ramp_step(hist, i: int, difficulty, combat, raise_at: float, step: float, games: int) -> str | None:
+    """--ramp: tier i + 1 grows to full size with few enemies, and only then gets the rest of them. Up by `step` past raise_at exits,
+    down by 0.05 the same way below 15%, judged on `games` games built at the current levels. Changes both levels in place."""
+    size, enemies = difficulty[i], combat[i]
+    current = [s for s in hist if abs(s["size"] - size) < 1e-6 and abs(s["combat"] - enemies) < 1e-6]
+    if len(current) < games:
+        return None
+    rate = float(np.mean([s["exit"] for s in current]))
+    if rate > raise_at and size < 1.0:
+        size, enemies = on_ramp(min(1.0, round(size + step, 2)), FEW)
+    elif rate > raise_at and enemies < 1.0:
+        enemies = min(1.0, round(enemies + step, 2))
+    elif rate < 0.15 and size >= 1.0 and enemies > FEW:
+        enemies = max(FEW, round(enemies - 0.05, 2))
+    elif rate < 0.15 and size > 0.0:
+        size = max(0.0, round(size - 0.05, 2))
+        enemies = min(FEW, size)
+    else:
+        return None
+    difficulty[i], combat[i] = size, enemies
+    return f"size -> {size:g}, enemies -> {enemies:g} (exit {rate:.2f})"
+
+
+def open_tiers(tiers: list, difficulty, unlock_at: float) -> list:
+    """--ramp: the tiers in practice. One opens when the one before it has reached size `unlock_at`, and stays open once it has grown."""
+    out = []
+    for t in sorted(tiers):
+        if not out or difficulty[t - 1] > 0.0 or (out[-1] == before and difficulty[before - 1] >= unlock_at):
+            out.append(t)
+        before = t
+    return out
+
+
 # --ramp: practice weights of tiers 1-7 at the start and once every tier is at full level.
 RAMP_FIRST = (0.35, 0.25, 0.15, 0.10, 0.06, 0.05, 0.04)
 RAMP_LAST = (0.05, 0.07, 0.10, 0.14, 0.22, 0.22, 0.20)
@@ -181,8 +222,8 @@ RAMP_REAL = (0.2, 0.8)  # progress at which real maps first appear, and at which
 
 
 def ramp_progress(tiers: list, difficulty, combat) -> float:
-    """How far practice has come, 0 to 1: the mean level of the practised tiers (the lower of layout and enemies)."""
-    return float(np.mean([min(difficulty[t - 1], combat[t - 1]) for t in tiers]))
+    """How far practice has come, 0 to 1: the mean level of the practised tiers, half for size and half for enemies."""
+    return float(np.mean([(difficulty[t - 1] + combat[t - 1]) / 2 for t in tiers]))
 
 
 def ramp_mix(tiers: list, progress: float) -> list:
@@ -529,11 +570,12 @@ def main(argv=None) -> None:
     p.add_argument("--gauntlet-ammo", type=int, default=0, help="extra ammo pickups added to every tier 5-7 practice level (test levels unchanged)")
     p.add_argument("--weapon-mask", action="store_true", help="allow the next-weapon press only with the fist out and ammo in stock (action mask from vitals)")
     p.add_argument("--combat-raise-at", type=float, default=0.75, help="--ramp: raise a tier's level when its exit rate passes this")
-    p.add_argument("--combat-step", type=float, default=0.1, help="--ramp: added to a tier's level (layout size and enemies) per raise")
+    p.add_argument("--combat-step", type=float, default=0.1, help="--ramp: added to a tier's size, then to its enemies, per raise")
+    p.add_argument("--unlock-at", type=float, default=1.0, help="--ramp: a tier joins practice once the one before it has reached this size (0 = all from the start)")
     p.add_argument("--combat-games", type=int, default=50, help="--ramp: games at a tier's current level needed before it changes")
-    p.add_argument("--start-combat", type=float, nargs=TIER_COUNT, default=None, help="--ramp: per-tier enemy levels to start from (also overrides a resumed checkpoint's); a tier starts at the lower of this and its layout level")
+    p.add_argument("--start-combat", type=float, nargs=TIER_COUNT, default=None, help="--ramp: per-tier enemy levels to start from (also overrides a resumed checkpoint's); tiers below full size keep few enemies whatever is given")
     p.add_argument("--scatter-share", type=float, default=0.0, help="share of tier 2-7 practice levels in the second level style, scattered rooms with loops and varied looks (logged as tier 18, also played in background validation); 0 = off")
-    p.add_argument("--ramp", action="store_true", help="the curriculum: each tier starts small and without enemies, and both rise together by --combat-step past --combat-raise-at exits. Practice moves from the easy tiers to the hard ones as those levels rise; real maps (--freedoom-share, --packs, --pool-share) join from progress 0.2, easiest first, and reach their full share at 0.8. Without it levels stay at --start-difficulty with normal enemies, all tiers equally often")
+    p.add_argument("--ramp", action="store_true", help="the curriculum: each tier starts small and without enemies, grows to full size with few of them and then gets the rest, by --combat-step past --combat-raise-at exits, and opens once the one before it is at full size (--unlock-at). Practice moves from the easy tiers to the hard ones as those levels rise; real maps (--freedoom-share, --packs, --pool-share) join from progress 0.2, easiest first, and reach their full share at 0.8. Without it levels stay at --start-difficulty with normal enemies, all tiers equally often")
     p.add_argument("--auto-mix", action="store_true", help="cut a tier's practice weight to a quarter while its exit rate at full level is above 90 percent, until it falls below 85")
     p.add_argument("--exit-hint", type=float, default=0.0, help="real maps: reward per 64 units closer to an exit along the map (training only)")
     p.add_argument("--shot-hit", type=float, default=0.0, help="reward for a decision whose shots hurt an enemy (try 0.05; damage dealt already pays about as much)")
@@ -658,14 +700,18 @@ def main(argv=None) -> None:
         for i, c in enumerate(args.start_combat):
             combat[i] = c
         print(f"combat levels set to {list(combat[:])}", flush=True)
-    if combat is not None and difficulty[:] != combat[:]:  # --start-difficulty, --start-combat or a checkpoint from before --ramp
-        difficulty[:] = combat[:] = [min(d, c) for d, c in zip(difficulty[:], combat[:])]
-        print(f"layout and combat levels both set to the lower of the two: {list(combat[:])}", flush=True)
+    if combat is not None:  # --start-difficulty, --start-combat or a checkpoint whose size and enemies rose together
+        fitted = [on_ramp(d, c)[1] for d, c in zip(difficulty[:], combat[:])]
+        if fitted != combat[:]:
+            combat[:] = fitted
+            print(f"enemy levels set to {fitted}: tiers below full size keep few enemies", flush=True)
 
     ramp = None
     if args.ramp:
         progress = ramp_progress(args.tiers, difficulty, combat)
-        weights[:] = ramp_mix(args.tiers, progress)
+        opened = open_tiers(args.tiers, difficulty, args.unlock_at)
+        weights[:] = ramp_mix(opened, progress)
+        print(f"tiers open for practice: {opened}", flush=True)
         ramp = mp.Array("d", [ramp_real(progress)], lock=False)
     else:
         print(f"no --ramp: tiers stay at layout {list(difficulty[:])} with normal enemies", flush=True)
@@ -814,7 +860,7 @@ def main(argv=None) -> None:
                             longest[st["tier"]] = 1.25 * st["cap"] / T
                             print(f"tier {st['tier']}: a {st['cap']:.0f}-decision game; settled wait now {longest[st['tier']]:.1f} updates", flush=True)
                         curr_hist[st["tier"]].append({"start": update + (t + 1 - st["steps"]) / T, "exit": st["exit"],
-                                                      "combat": st.get("combat", 1.0)})
+                                                      "combat": st.get("combat", 1.0), "size": st["size"]})
             ret_acc[lo:hi] = (ret_acc[lo:hi] + rewards) * (1.0 - dones)
             disc_ret[lo:hi] = disc_ret[lo:hi] * args.gamma + rewards
             ret_norm.update(disc_ret[lo:hi])
@@ -953,7 +999,7 @@ def main(argv=None) -> None:
                     diag["action_share"][n] = [round(x / tot, 4) for x in c]
         for tier in args.tiers if ramp is not None else ():
             games = settled_games(curr_hist[tier], curr_since[tier], update, longest[tier])
-            change = sync_step(games, tier - 1, difficulty, combat, args.combat_raise_at, args.combat_step, args.combat_games)
+            change = ramp_step(games, tier - 1, difficulty, combat, args.combat_raise_at, args.combat_step, args.combat_games)
             if change:
                 tier_hist[tier].clear()
                 curr_hist[tier].clear()
@@ -972,8 +1018,12 @@ def main(argv=None) -> None:
         settled = lambda t: settled_games(curr_hist[t], curr_since[t], update, longest[t])  # noqa: E731
         if ramp is not None:
             progress = ramp_progress(args.tiers, difficulty, combat)
-            base_mix = ramp_mix(args.tiers, progress)
+            now_open = open_tiers(args.tiers, difficulty, args.unlock_at)
+            base_mix = ramp_mix(now_open, progress)
             weights[:] = auto_mix(base_mix, {}, mastered)
+            if now_open != opened:
+                opened = now_open
+                print(f"update {update}: tiers open for practice: {opened}", flush=True)
             ramp[0] = ramp_real(progress)
             if abs(progress - ramp_shown) >= 0.05:
                 ramp_shown = progress

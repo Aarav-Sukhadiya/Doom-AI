@@ -112,14 +112,16 @@ branch (`submission/weights/config.json`). Inference takes about 2 ms per decisi
 - **Real maps in validation**: background validation plays 28 maps of seven community packs that are used nowhere else
   (`--eval-packs`, `realmaps.VALIDATION_MAPS`) and the seven held-out Freedoom maps (`--eval-freedoom`). Every row gives exits and
   `route`, the share of the way to the exit the agent covered at most.
-- **Curriculum** (`--ramp`): each tier has one level from 0 to 1 that sets both its layout size and its enemies. It starts at 0
-  (small, no enemies), rises by `--combat-step` (0.1) past `--combat-raise-at` exits (75%) over `--combat-games` games, and falls
-  by 0.05 below 15% (`ppo.sync_step`). The rule judges only games that started after the tier's last change and at least that
+- **Curriculum** (`--ramp`): each tier has a size and an enemy level, both from 0 to 1. It starts small and empty and grows first, with at most
+  0.2 of its enemies; at full size the enemies rise. Each step is `--combat-step` (0.1) past `--combat-raise-at` exits (75%) over `--combat-games`
+  games; below 15% the last step is undone by 0.05 (`ppo.ramp_step`). A tier opens once the one before it is at full size (`ppo.open_tiers`,
+  `--unlock-at`). Below full size tier 4 brings in lifts, drops, switch gates and damage floors one at a time, and tier 5 mixes only a few
+  (`ladder.features_at`). The rule judges only games that started after the tier's last change and at least that
   tier's longest tick cap ago (`ppo.tier_wait`: about 5 updates for tier 1, 21 for tier 7), so quick exits cannot outnumber
   timeouts that have not ended yet (`ppo.settled_games`). Hard enemies (chaingunners, cacodemons, lost souls) join from enemy level
   0.7 with a quarter of their normal share, rising to all of it at 1.0 (`generate.hard_share`).
   With `--auto-mix` a tier above 90% exits at full level gets a quarter of its practice weight until it falls below 85%.
-- **Easy to hard** (also `--ramp`): progress is the mean level of the practised tiers, 0 to 1. Practice weights move with it from mostly
+- **Easy to hard** (also `--ramp`): progress is the mean of the practised tiers' sizes and enemy levels, 0 to 1. Practice weights move with it from mostly
   tiers 1 and 2 to mostly tiers 5 to 7 (`ppo.RAMP_FIRST`, `RAMP_LAST`). Real maps join at 0.2 and reach their full share at 0.8,
   opening from easy to hard (`real_order.py`: walking distance and monster hit points) and moving from skill 1 to skill 3.
 - **Earlier curricula** (removed 2027-01-01): the submitted agent raised only the layout, past 45% exits, with 35% of games at full

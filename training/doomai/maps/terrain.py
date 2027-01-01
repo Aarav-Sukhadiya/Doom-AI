@@ -19,8 +19,8 @@ STEP = 24  # the highest step the player can walk up
 LIFT_TICKS = 350  # extra time for each lift: call it, wait, ride
 
 
-def _heights(rng: random.Random, canvas, rooms: list, halls: list, start: int, difficulty: float) -> tuple[dict, list[str]]:
-    """A floor height for every open cell, and the features used. Marks lift cells on the canvas."""
+def _heights(rng: random.Random, canvas, rooms: list, halls: list, start: int, difficulty: float, lifts: bool = True) -> tuple[dict, list[str]]:
+    """A floor height for every open cell, and the features used. Marks lift cells on the canvas; without `lifts`, stairs take their place."""
     share = 0.35 + 0.65 * difficulty  # of the corridors that change height
     top = 32 + round(12 * difficulty) * 8  # the most one corridor climbs or falls: 32 to 128 units
     high, used = {start: 0}, []
@@ -38,7 +38,7 @@ def _heights(rng: random.Random, canvas, rooms: list, halls: list, start: int, d
             lift_at = [i for i in range(1, n - 1) if all(canvas.g[y][x] == "." for y, x in cells[i - 1 : i + 2])]
             if rng.random() < share:
                 change = rng.choice((-1, 1)) * 8 * rng.randint(2, top // 8)
-            if change and lift_at and abs(change) >= 48 and rng.random() < 0.5:
+            if lifts and change and lift_at and abs(change) >= 48 and rng.random() < 0.5:
                 at = rng.choice(lift_at)
                 upper = high[a] + max(0, change)
                 for i, cell in enumerate(cells):

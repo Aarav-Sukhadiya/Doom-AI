@@ -1,42 +1,56 @@
-"""--ramp: one level per tier raises its layout size and its enemies together."""
+"""--ramp: a tier grows to full size with few enemies, then gets the rest, and opens once the one before it is at full size."""
 
 import pytest
 import torch
 
-from doomai.ppo import main, sync_step
+from doomai.ppo import main, on_ramp, open_tiers, ramp_step
 
 
-def games(wins, level, n=100):
-    return [{"exit": float(i < wins), "combat": level} for i in range(n)]
+def games(wins, size, enemies, n=100):
+    return [{"exit": float(i < wins), "size": size, "combat": enemies} for i in range(n)]
 
 
-def step(hist, level):
-    difficulty, combat = [0.0, level], [0.0, level]
-    change = sync_step(hist, 1, difficulty, combat, 0.75, 0.1, 100)
-    assert difficulty == combat and combat[0] == 0.0  # always together, and other tiers stay
-    assert (change is None) == (combat[1] == level)
-    return combat[1]
+def step(hist, size, enemies):
+    difficulty, combat = [0.0, size], [0.0, enemies]
+    change = ramp_step(hist, 1, difficulty, combat, 0.75, 0.1, 100)
+    assert difficulty[0] == combat[0] == 0.0  # other tiers stay
+    assert (change is None) == ((difficulty[1], combat[1]) == (size, enemies))
+    return difficulty[1], combat[1]
 
 
-def test_size_and_enemies_move_together():
-    assert step(games(76, 0.0), 0.0) == 0.1
-    assert step(games(76, 0.6), 0.6) == 0.7
-    assert step(games(75, 0.3), 0.3) == 0.3  # has to be above 75%
-    assert step(games(15, 0.3), 0.3) == 0.3
-    assert step(games(14, 0.3), 0.3) == 0.25
-    assert step(games(100, 1.0), 1.0) == 1.0 and step(games(0, 0.0), 0.0) == 0.0
+def test_a_tier_grows_first_and_then_gets_its_enemies():
+    at, seen = (0.0, 0.0), []
+    for _ in range(18):
+        at = step(games(80, *at), *at)
+        seen.append(at)
+    assert seen[:3] == [(0.1, 0.1), (0.2, 0.2), (0.3, 0.2)] and seen[9] == (1.0, 0.2) and seen[10] == (1.0, 0.3) and seen[17] == (1.0, 1.0)
+    assert step(games(100, 1.0, 1.0), 1.0, 1.0) == (1.0, 1.0)
 
 
-def test_only_enough_games_at_the_current_level_count():
-    assert step(games(99, 0.3, 99), 0.3) == 0.3
-    assert step(games(100, 0.2), 0.3) == 0.3
+def test_a_losing_tier_goes_back_the_way_it_came():
+    at, seen = (1.0, 0.3), []
+    for _ in range(30):
+        at = step(games(0, *at), *at)
+        seen.append(at)
+    assert seen[:4] == [(1.0, 0.25), (1.0, 0.2), (0.95, 0.2), (0.9, 0.2)] and seen[-1] == (0.0, 0.0)
+    assert all(on_ramp(*s) == s for s in seen)
+    for wins in (15, 75):  # between the two limits nothing moves
+        assert step(games(wins, 0.5, 0.2), 0.5, 0.2) == (0.5, 0.2)
 
 
-def test_ten_raises_take_a_tier_from_empty_and_small_to_full():
-    level = 0.0
-    for k in range(1, 11):
-        level = step(games(80, level), level)
-        assert level == round(k / 10, 2)
+def test_only_enough_games_at_the_current_size_and_enemies_count():
+    assert step(games(99, 0.3, 0.2, 99), 0.3, 0.2) == (0.3, 0.2)
+    assert step(games(100, 0.2, 0.2), 0.3, 0.2) == (0.3, 0.2)  # built before the last raise
+    assert step(games(100, 1.0, 0.2), 1.0, 0.3) == (1.0, 0.3)
+
+
+def test_tiers_open_in_order_and_stay_open():
+    every = [1, 2, 3, 4, 5, 6, 7]
+    assert open_tiers(every, [0.0] * 7, 1.0) == [1] and open_tiers(every, [0.9] + [0.0] * 6, 1.0) == [1]
+    assert open_tiers(every, [1.0, 1.0, 0.4, 0, 0, 0, 0], 1.0) == [1, 2, 3]
+    assert open_tiers(every, [1.0, 1.0, 0.95, 0.3, 0, 0, 0], 1.0) == [1, 2, 3, 4]  # tier 3 slipped back
+    assert open_tiers([5, 1], [1.0, 0, 0, 0, 0, 0, 0], 1.0) == [1, 5]  # the one before it among those practised
+    assert open_tiers(every, [0.0] * 7, 0.0) == every
 
 
 REMOVED = ["--explore-first", "--sync-levels", "--teleport", "--no-tensorboard", "--pipe-obs", "--no-cuda-graphs", "--raise-at=0.6",
@@ -54,7 +68,7 @@ def test_removed_flags_are_refused_not_ignored(flag, capsys):
 def test_without_ramp_levels_stay_where_they_start(tmp_path, monkeypatch, capsys):
     import doomai.ppo as ppo
 
-    monkeypatch.setattr(ppo, "settled_games", lambda *a, **k: games(100, 0.0))
+    monkeypatch.setattr(ppo, "settled_games", lambda *a, **k: games(100, 0.0, 0.0))
     run = tmp_path / "run"
     main(["--run", str(run), "--device", "cpu", "--workers", "1", "--envs-per-worker", "1", "--rollout", "32", "--tiers", "1", "5",
           "--start-difficulty", "0.4", "--eval-every", "0", "--epochs", "1", "--max-updates", "2"])
@@ -63,20 +77,21 @@ def test_without_ramp_levels_stay_where_they_start(tmp_path, monkeypatch, capsys
     assert "no --ramp" in capsys.readouterr().out
 
 
-def test_the_trainer_raises_both_and_resumes_in_sync(tmp_path, monkeypatch, capsys):
+def test_the_trainer_opens_tiers_grows_them_and_resumes(tmp_path, monkeypatch, capsys):
     import doomai.ppo as ppo
 
-    monkeypatch.setattr(ppo, "settled_games", lambda *a, **k: games(100, 0.0))  # every tier looks won at level 0
+    monkeypatch.setattr(ppo, "settled_games", lambda *a, **k: games(100, 0.0, 0.0))  # every tier looks won at the start
     run = tmp_path / "run"
     flags = ["--run", str(run), "--device", "cpu", "--workers", "1", "--envs-per-worker", "1", "--rollout", "32", "--tiers", "1", "5",
              "--ramp", "--eval-every", "0", "--save-every", "1", "--epochs", "1"]
     main([*flags, "--max-updates", "2"])
-    want = [0.1, 0, 0, 0, 0.1, 0, 0]
     ck = torch.load(run / "latest.pt", weights_only=False)
-    assert ck["difficulty"] == ck["combat"] == want
-    ck["difficulty"] = [1.0] * 7  # as in a checkpoint trained size first
+    assert ck["difficulty"] == ck["combat"] == [0.1, 0, 0, 0, 0.1, 0, 0]
+    assert "tiers open for practice: [1]\n" in capsys.readouterr().out
+    ck["difficulty"], ck["combat"] = [1.0, 0, 0, 0, 0.6, 0, 0], [0.5, 0, 0, 0, 0.6, 0, 0]  # size and enemies together, as this rule
     torch.save(ck, run / "latest.pt")
     main([*flags, "--max-updates", "3", "--resume", str(run / "latest.pt")])
     ck = torch.load(run / "latest.pt", weights_only=False)
-    assert ck["difficulty"] == ck["combat"] == want
-    assert "both set to the lower of the two" in capsys.readouterr().out
+    assert ck["difficulty"] == [1.0, 0, 0, 0, 0.6, 0, 0] and ck["combat"] == [0.5, 0, 0, 0, 0.2, 0, 0]
+    out = capsys.readouterr().out
+    assert "tiers below full size keep few enemies" in out and "tiers open for practice: [1, 5]" in out

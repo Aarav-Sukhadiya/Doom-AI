@@ -14,7 +14,8 @@ tier adds:
   7 a real map's size, monsters and mechanics
 
 Rooms are scattered and joined as in doomai.maps.scatter, and heights come from doomai.maps.terrain, so no drop is a trap. Killing is
-never needed. `difficulty` moves every number of a tier from about the tier before (0) to its own (1).
+never needed. `difficulty` moves every number of a tier from about the tier before (0) to its own (1). Below 1, tier 4 brings its
+features in one at a time and tier 5 mixes only a few per level (features_at); tiers 6 and 7 always have them all.
 """
 
 from __future__ import annotations
@@ -22,7 +23,7 @@ from __future__ import annotations
 import math
 import random
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from doomai.maps.generate import COMBAT_HARD, COMBAT_MIXED, DIRS, KEYS, MAX_EPISODE_TICKS, WEAK, Level, Room, _Canvas, _distances, _exit_pad, _exit_switch, hard_share, solve, solve_path
 from doomai.maps.grid import THINGS
@@ -71,6 +72,10 @@ TIERS = {
     7: Tier((1400, 2250), (18, 27), (84, 108), (60, 115), "zzzzzssssscccciiiiiiiiidddqkkkllHHVVMAOO", 6600, relief=1.0, lifts=True, keys=(0.4, 0.15, 0.05), gate=0.65, loops=0.4,
             doors=0.3, bevels=0.9, inside=1.3, pools=True, decor=1.5, weapons="gnwj"),
 }
+# What a player has to learn beyond walking, doors and keys, in the order tier 4 brings it in: lifts from the start, each of the others from
+# this difficulty on. Full-size levels (difficulty 1, what validation plays) always have everything.
+FEATURES = {"lift": 0.0, "ledge": 0.25, "gate": 0.5, "pool": 0.75}
+PRACTISED = 0.6  # of the smaller tier 4 and 5 levels surely have the feature that is being learned
 HARD_KINDS = "cklHVMAO"
 BIG = "HVMAOk"  # need open floor around them
 DECOR = (48, 2028, 2028, 2035, 2035, 30, 31, 32, 33, 35, 44, 45, 46, 55, 56, 57)  # columns, lamps, barrels, torches: radius 10 to 16
@@ -312,7 +317,7 @@ def _layout(rng: random.Random, spec: Tier, d: float, n_keys: int, gate: bool):
     if spec.relief is None:
         high = {(y, x): 0 for y in range(canvas.size) for x in range(canvas.size) if canvas.g[y][x] != "#"}
     else:
-        high, used = _heights(rng, canvas, rooms, halls, start, spec.relief if spec.lifts else 0.0)
+        high, used = _heights(rng, canvas, rooms, halls, start, spec.relief, lifts=spec.lifts)
         features += used
     if spec.loops:
         for hall in halls:
@@ -406,6 +411,17 @@ def clear_lines(level: Level) -> list[str]:
     return ["".join(row) for row in rows]
 
 
+def features_at(tier: int, seed: int, difficulty: float) -> tuple[set[str], str | None]:
+    """The features a level may have and the one it is to have, if any. Tier 4 adds them one by one, the newest the one to have; tier 5
+    mixes one kind, then two, then three; from difficulty 0.75 on, and in the other tiers, nothing is held back."""
+    if tier not in (4, 5) or difficulty >= 1.0:
+        return set(FEATURES), None
+    rng = random.Random(f"features-{tier}-{seed}-{difficulty:.3f}")
+    known = [f for f, at in FEATURES.items() if difficulty >= at]
+    may = known if tier == 4 else rng.sample(list(FEATURES), len(known))
+    return set(may), may[-1] if rng.random() < PRACTISED else None
+
+
 def generate_ladder(tier: int, seed: int, difficulty: float = 1.0, combat: float | None = None, extra_ammo: int = 0) -> Level:
     """A solvable level of `tier` (1-7). Arguments as in doomai.maps.generate.generate, which calls this."""
     spec = TIERS[tier]
@@ -414,6 +430,9 @@ def generate_ladder(tier: int, seed: int, difficulty: float = 1.0, combat: float
     # Decided before the tries: levels with locks fail more often, and drawing again each time would make them rare.
     draw, gate = rng.random(), rng.random() < spec.gate
     n_keys = sum(draw < chance for chance in spec.keys)
+    may, practised = features_at(tier, seed, difficulty)
+    gate = "gate" in may and (gate or practised == "gate")
+    spec = replace(spec, lifts=spec.lifts and "lift" in may, pools=spec.pools and "pool" in may)
     for attempt in range(1, 600):
         if attempt % 60 == 0:  # too small a level for its locks: one fewer
             n_keys, gate = (n_keys - 1, gate) if n_keys else (0, False)
@@ -421,6 +440,8 @@ def generate_ladder(tier: int, seed: int, difficulty: float = 1.0, combat: float
         if built is None:
             continue
         lines, heights, region, areas, exit_kind, locks, features = built
+        if "ledge" in features and "ledge" not in may or attempt < 110 and practised and practised not in features:
+            continue
         wedges = _wedges(lines, heights, region) if spec.bevels else []
         cut = {(r, c) for r, c, _ in wedges}
         floor = sum(ch not in "#XS" for line in lines for ch in line)

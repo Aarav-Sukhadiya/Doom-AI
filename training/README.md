@@ -47,8 +47,9 @@ PYTHONPATH=training uv run python -m doomai.final_pick runs/myrun/model_u400.pt 
 uv run pytest training/tests
 ```
 
-`--ramp` is the curriculum: every tier starts small and without enemies, both rise together as it wins, and practice moves from the
-easy tiers to the hard ones and then to real maps, easiest first. Without it levels stay at `--start-difficulty`.
+`--ramp` is the curriculum: every tier starts small and without enemies, grows to full size with few of them as it wins, and then gets the
+rest. A tier opens once the one before it is at full size (`--unlock-at`), and practice moves from the easy tiers to the hard ones and
+then to real maps, easiest first. Without it levels stay at `--start-difficulty`.
 
 Large real maps (see ARCHITECTURE.md section 3): `--coarse-map --memo --clock --ent-vel` add inputs
 (start from an older run with `--init`, which accepts the new branches as missing); `--exit-hint 0.25` pays for
@@ -75,7 +76,7 @@ visible enemy as an input (`--init` accepts it on an older run). Background vali
 Playing well on levels from another maker: `--scatter-share 0.4` builds that share of tier 2-7 practice in a second style
 (tier 18, also added to the background validation). By hand: `python -m doomai.evaluate --weights W --scatter 40`, and
 `python -m doomai.watch --tier 18 --seed 2` to look at one. `--priv-critic` lets the value estimate see the true state of the
-game; it can be switched on or off when a run is resumed (`--init` works too, but starts the levels of `--ramp` at 0
+game; it can be switched on or off when a run is resumed (`--init` works too, but starts every tier without enemies
 unless `--start-combat` is given). `--shot-hit 0.05
 --shot-miss 0.02 --turn-flip 0.02` pay for shots that land and charge for shots that miss and for turning straight back.
 All of these are off by default and have had only a short trial, not a full run.
